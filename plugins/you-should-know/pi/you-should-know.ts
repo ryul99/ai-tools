@@ -13,6 +13,21 @@ const WIDGET_LINE_CHARS = 180
 const WIDGET_PAD_X = 1
 const BUTTON_GAP = 2
 
+interface Stats {
+  checks: number
+  shown: number
+  none: number
+  repeat: number
+  failed: number
+  input: number
+  cacheRead: number
+  cacheWrite: number
+}
+
+function newStats(): Stats {
+  return { checks: 0, shown: 0, none: 0, repeat: 0, failed: 0, input: 0, cacheRead: 0, cacheWrite: 0 }
+}
+
 type Note = { line: string; detail?: string }
 type ButtonAction = 'open' | 'fill' | 'dismiss'
 type ButtonHitBox = { action: ButtonAction; startCol: number; endCol: number }
@@ -101,11 +116,12 @@ function parseNote(reply: string): Note | undefined {
   return { line, detail }
 }
 
-function modelFor(ctx: ExtensionContext) {
+function sideModel(ctx: ExtensionContext) {
   const override = process.env.YSN_PI_MODEL?.trim()
-  if (!override) return ctx.model
+  if (!override) return { model: ctx.model, configured: undefined as { spec: string } | undefined }
   const slash = override.indexOf('/')
-  return slash > 0 ? ctx.modelRegistry.find(override.slice(0, slash), override.slice(slash + 1)) : undefined
+  const model = slash > 0 ? ctx.modelRegistry.find(override.slice(0, slash), override.slice(slash + 1)) : undefined
+  return { model, configured: { spec: override } as { spec: string } | undefined }
 }
 
 function quoteText(note: Note): string {
@@ -279,6 +295,16 @@ export default function (pi: ExtensionAPI) {
   let note: Note | undefined
   let expanded = false
   const seen = new Set<string>()
+  let stats = newStats()
+
+  function recordOutcome(kind: 'shown' | 'none' | 'repeat' | 'failed') {
+    stats.checks += 1
+    stats[kind] += 1
+  }
+
+  function updateStatus(ctx: ExtensionContext) {
+    ctx.ui.setStatus(ID, enabled ? 'you should know' : undefined)
+  }
 
   function noteKey(line: string): string {
     return line.toLowerCase().trim()
@@ -335,35 +361,62 @@ export default function (pi: ExtensionAPI) {
 
   async function runSideRequest(ctx: ExtensionContext, request: AbortController) {
     try {
-      const model = modelFor(ctx)
-      if (!model) return
       const context = projectContext(ctx)
       if (context === '') return
+      const { model } = sideModel(ctx)
+      if (!model) {
+        recordOutcome('failed')
+        return
+      }
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(TIMEOUT_MS)])
       const response = await ctx.modelRegistry.streamSimple(
         model,
         { messages: [{ role: 'user', content: sidePrompt(context) }] },
         { signal, maxTokens: MAX_TOKENS, reasoning: 'low', cacheRetention: 'none' },
       ).result()
-      if (signal.aborted || response.stopReason !== 'stop') return
+      if (signal.aborted) return
+      if (response.stopReason !== 'stop') {
+        recordOutcome('failed')
+        return
+      }
+      const usage = (response as { usage?: { input?: number, cacheRead?: number, cacheWrite?: number } }).usage
+      if (usage) {
+        stats.input += usage.input ?? 0
+        stats.cacheRead += usage.cacheRead ?? 0
+        stats.cacheWrite += usage.cacheWrite ?? 0
+      }
       const text = response.content.flatMap(block => (block.type === 'text' ? [block.text] : [])).join('\n')
+      const firstLine = text.split(/\r?\n/).map(line => line.trim()).find(line => line !== '') ?? ''
+      if (/^none\.?$/i.test(firstLine)) {
+        recordOutcome('none')
+        return
+      }
       const parsed = parseNote(text)
-      if (!parsed) return
+      if (!parsed) {
+        recordOutcome('failed')
+        return
+      }
       const key = noteKey(parsed.line)
-      if (seen.has(key)) return
+      if (seen.has(key)) {
+        recordOutcome('repeat')
+        return
+      }
       seen.add(key)
       if (latest !== request) return
       note = parsed
       expanded = false
       renderWidget(ctx)
+      recordOutcome('shown')
     } catch {
       // A side request must never interrupt the main conversation.
-    } finally {
-      if (latest === request && note === undefined) {
-        ctx.ui.setWidget(ID, undefined)
-      }
+      if (!request.signal.aborted) recordOutcome('failed')
     }
   }
+
+  pi.on('session_start', (_event, ctx) => {
+    stats = newStats()
+    updateStatus(ctx)
+  })
 
   pi.on('turn_end', async (event, ctx) => {
     if (!enabled || !ctx.hasUI || note !== undefined || latest !== undefined) return
@@ -371,9 +424,11 @@ export default function (pi: ExtensionAPI) {
     if (index === 0 || index % REVIEW_EVERY !== 0) return
     const request = new AbortController()
     latest = request
-    ctx.ui.setWidget(ID, ['You should know: checking the session…'])
+    ctx.ui.setStatus(ID, 'you should know · checking…')
     void runSideRequest(ctx, request).finally(() => {
-      if (latest === request) latest = undefined
+      if (latest !== request) return
+      latest = undefined
+      updateStatus(ctx)
     })
   })
 
@@ -390,17 +445,31 @@ export default function (pi: ExtensionAPI) {
       const command = args.trim().split(/\s+/)[0] || 'status'
       if (command === 'on') {
         enabled = true
+        updateStatus(ctx)
         ctx.ui.notify('You should know: on', 'info')
         return
       }
       if (command === 'off') {
         enabled = false
         hideNote(ctx)
+        updateStatus(ctx)
         ctx.ui.notify('You should know: off', 'info')
         return
       }
       if (command === 'status') {
-        ctx.ui.notify(`You should know: ${enabled ? 'on' : 'off'}${note ? ', a note is shown' : ''}`, 'info')
+        const { model, configured } = sideModel(ctx)
+        const source = configured ? 'YSN_PI_MODEL' : 'session model'
+        const modelLine = model
+          ? `Side model: ${model.provider}/${model.id} (${source}) (effort: low)`
+          : configured
+            ? `Side model: unavailable (YSN_PI_MODEL=${configured.spec} not found)`
+            : 'Side model: unavailable'
+        ctx.ui.notify([
+          `You should know: ${enabled ? 'on' : 'off'}`,
+          modelLine,
+          `Checks: ${stats.checks} (${stats.shown} shown, ${stats.none} none, ${stats.repeat} repeat, ${stats.failed} failed)`,
+          `Tokens: ${stats.input} input, ${stats.cacheRead} cache read, ${stats.cacheWrite} cache write`,
+        ].join('\n'), 'info')
         return
       }
       if (command === 'more') {
