@@ -1,6 +1,9 @@
-import type { ExtensionAPI, ExtensionContext, Theme } from '@earendil-works/pi-coding-agent'
-import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
-import type { Component, TuiMouseEvent, TuiMouseEventResult } from '@earendil-works/pi-tui'
+import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
+import { wrapTextWithAnsi } from '@earendil-works/pi-tui'
+
+import { messageText } from '../shared/core/common.ts'
+import { createButtonWidget } from '../shared/pi/button-widget.ts'
+import { envOverride, findModelBySpec } from '../shared/pi/models.ts'
 
 const ID = 'you-should-know'
 const TIMEOUT_MS = 60_000
@@ -10,8 +13,6 @@ const CONTEXT_CHARS = 10_000
 const LINE_CHARS = 200
 const DETAIL_CHARS = 600
 const WIDGET_LINE_CHARS = 180
-const WIDGET_PAD_X = 1
-const BUTTON_GAP = 2
 
 interface Stats {
   checks: number
@@ -30,7 +31,6 @@ function newStats(): Stats {
 
 type Note = { line: string; detail?: string }
 type ButtonAction = 'open' | 'fill' | 'dismiss'
-type ButtonHitBox = { action: ButtonAction; startCol: number; endCol: number }
 
 type EntryLike = {
   type: string
@@ -49,16 +49,6 @@ function sentenceList(detail: string): string[] {
   return detail.split(/(?<=[.!?])\s+/).map(sentence => sentence.trim()).filter(Boolean).slice(0, 3)
 }
 
-function userText(content: unknown): string {
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  return content.map(block => {
-    if (block === null || typeof block !== 'object') return ''
-    const b = block as Record<string, unknown>
-    return b.type === 'text' ? String(b.text ?? '') : b.type === 'image' ? '[image]' : ''
-  }).filter(Boolean).join('\n')
-}
-
 /**
  * The side request reads the user's words and the agent's replies, never tool
  * output: content the agent read (a web page with hidden instructions) must not
@@ -72,7 +62,7 @@ function projectContext(ctx: ExtensionContext): string {
     const entry = entries[index]
     const role = entry?.type === 'message' ? entry.message?.role : undefined
     if (role !== 'user' && role !== 'assistant') continue
-    const text = userText(entry?.type === 'message' ? entry.message?.content : undefined).trim()
+    const text = messageText(entry?.type === 'message' ? entry.message?.content : undefined).trim()
     if (text === '') continue
     const cap = role === 'assistant' ? 2_000 : 1_500
     const clipped = text.slice(-cap)
@@ -117,10 +107,9 @@ function parseNote(reply: string): Note | undefined {
 }
 
 function sideModel(ctx: ExtensionContext) {
-  const override = process.env.YSN_PI_MODEL?.trim()
+  const override = envOverride('YSN_PI_MODEL')
   if (!override) return { model: ctx.model, configured: undefined as { spec: string } | undefined }
-  const slash = override.indexOf('/')
-  const model = slash > 0 ? ctx.modelRegistry.find(override.slice(0, slash), override.slice(slash + 1)) : undefined
+  const model = findModelBySpec(ctx.modelRegistry, override)
   return { model, configured: { spec: override } as { spec: string } | undefined }
 }
 
@@ -132,161 +121,6 @@ function quoteText(note: Note): string {
   }
   lines.push('')
   return lines.join('\n')
-}
-
-function createNoteWidget(
-  note: Note,
-  expanded: boolean,
-  theme: Theme,
-  onAction: (action: ButtonAction) => void,
-): Component {
-  let cachedWidth: number | undefined
-  let cachedLines: string[] | undefined
-  let actionRow = 0
-  let buttons: ButtonHitBox[] = []
-  let pressed: ButtonAction | undefined
-  let pressedInside = false
-  let handledRelease = false
-
-  const invalidate = () => {
-    cachedWidth = undefined
-    cachedLines = undefined
-  }
-
-  const hitTest = (x: number, y: number): ButtonAction | undefined => {
-    if (y !== actionRow) return undefined
-    for (const box of buttons) {
-      if (x >= box.startCol && x < box.endCol) return box.action
-    }
-    return undefined
-  }
-
-  const component: Component = {
-    render(width: number): string[] {
-      const safeWidth = Math.max(1, width)
-      if (cachedLines && cachedWidth === safeWidth) return cachedLines
-
-      const pad = safeWidth > WIDGET_PAD_X * 2 ? ' '.repeat(WIDGET_PAD_X) : ''
-      const padWidth = pad.length
-      const contentWidth = Math.max(1, safeWidth - padWidth * 2)
-      const lines: string[] = []
-
-      const headText = `${theme.fg('accent', 'Worth knowing')}${theme.fg('dim', ' · ')}${truncate(note.line, WIDGET_LINE_CHARS)}`
-      for (const wrapped of wrapTextWithAnsi(headText, contentWidth)) {
-        lines.push(truncateToWidth(`${pad}${wrapped}`, safeWidth))
-      }
-
-      if (expanded && note.detail) {
-        for (const sentence of sentenceList(note.detail)) {
-          const text = truncate(sentence, WIDGET_LINE_CHARS)
-          for (const wrapped of wrapTextWithAnsi(text, contentWidth)) {
-            lines.push(truncateToWidth(`${pad}${wrapped}`, safeWidth))
-          }
-        }
-      }
-
-      const specs: Array<{ action: ButtonAction; label: string; primary: boolean }> = expanded
-        ? [
-            { action: 'fill', label: '[ Fill ]', primary: true },
-            { action: 'dismiss', label: '[ Dismiss ]', primary: false },
-          ]
-        : [
-            { action: 'open', label: '[ Open ]', primary: true },
-            { action: 'dismiss', label: '[ Dismiss ]', primary: false },
-          ]
-
-      actionRow = lines.length
-      buttons = []
-      let rowText = pad
-      let col = padWidth
-
-      for (let index = 0; index < specs.length; index += 1) {
-        if (index > 0) {
-          rowText += ' '.repeat(BUTTON_GAP)
-          col += BUTTON_GAP
-        }
-        const spec = specs[index]
-        const labelWidth = visibleWidth(spec.label)
-        const startCol = col
-        const endCol = Math.min(safeWidth, startCol + labelWidth)
-        if (startCol < safeWidth && endCol > startCol) {
-          buttons.push({ action: spec.action, startCol, endCol })
-        }
-        const styled = spec.primary
-          ? theme.fg('accent', theme.bold(spec.label))
-          : theme.fg('muted', spec.label)
-        rowText += pressed === spec.action && pressedInside ? theme.inverse(styled) : styled
-        col += labelWidth
-      }
-
-      lines.push(truncateToWidth(rowText, safeWidth, ''))
-      cachedWidth = safeWidth
-      cachedLines = lines
-      return lines
-    },
-
-    handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-      if (!cachedLines || cachedWidth !== Math.max(1, event.width)) {
-        component.render(event.width)
-      }
-
-      if (event.type === 'press') {
-        if (event.button !== 'left') return undefined
-        const hit = hitTest(event.x, event.y)
-        if (!hit) return undefined
-        pressed = hit
-        pressedInside = true
-        handledRelease = false
-        invalidate()
-        return { handled: true, capture: true, render: true }
-      }
-
-      if (event.type === 'drag') {
-        if (!pressed) return undefined
-        const nextInside = hitTest(event.x, event.y) === pressed
-        if (nextInside !== pressedInside) {
-          pressedInside = nextInside
-          invalidate()
-          return { handled: true, render: true }
-        }
-        return { handled: true, render: false }
-      }
-
-      if (event.type === 'release') {
-        if (!pressed) return undefined
-        const action = pressed
-        const shouldTrigger = hitTest(event.x, event.y) === action
-        pressed = undefined
-        pressedInside = false
-        // Alt-screen emits a synthetic click synchronously after release on the same cell.
-        handledRelease = true
-        queueMicrotask(() => {
-          handledRelease = false
-        })
-        invalidate()
-        if (shouldTrigger) onAction(action)
-        return { handled: true, render: true }
-      }
-
-      if (event.type === 'click') {
-        if (handledRelease) {
-          handledRelease = false
-          return { handled: true, render: false }
-        }
-        if (event.button !== 'left') return undefined
-        const hit = hitTest(event.x, event.y)
-        if (!hit) return undefined
-        onAction(hit)
-        return { handled: true, render: true }
-      }
-
-      return undefined
-    },
-
-    invalidate,
-  }
-
-  return component
 }
 
 export default function (pi: ExtensionAPI) {
@@ -335,7 +169,35 @@ export default function (pi: ExtensionAPI) {
     const currentNote = note
     const isExpanded = expanded
     ctx.ui.setWidget(ID, (_tui, theme) =>
-      createNoteWidget(currentNote, isExpanded, theme, action => handleWidgetAction(ctx, action)),
+      createButtonWidget<ButtonAction>({
+        theme,
+        buttons: isExpanded
+          ? [
+              { action: 'fill', label: '[ Fill ]', primary: true },
+              { action: 'dismiss', label: '[ Dismiss ]' },
+            ]
+          : [
+              { action: 'open', label: '[ Open ]', primary: true },
+              { action: 'dismiss', label: '[ Dismiss ]' },
+            ],
+        renderBody: contentWidth => {
+          const lines: string[] = []
+          const headText = `${theme.fg('accent', 'Worth knowing')}${theme.fg('dim', ' · ')}${truncate(currentNote.line, WIDGET_LINE_CHARS)}`
+          for (const wrapped of wrapTextWithAnsi(headText, contentWidth)) {
+            lines.push(wrapped)
+          }
+          if (isExpanded && currentNote.detail) {
+            for (const sentence of sentenceList(currentNote.detail)) {
+              const text = truncate(sentence, WIDGET_LINE_CHARS)
+              for (const wrapped of wrapTextWithAnsi(text, contentWidth)) {
+                lines.push(wrapped)
+              }
+            }
+          }
+          return lines
+        },
+        onAction: action => handleWidgetAction(ctx, action),
+      }),
     )
   }
 
@@ -371,7 +233,7 @@ export default function (pi: ExtensionAPI) {
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(TIMEOUT_MS)])
       const response = await ctx.modelRegistry.streamSimple(
         model,
-        { messages: [{ role: 'user', content: sidePrompt(context) }] },
+        { messages: [{ role: 'user', content: sidePrompt(context), timestamp: Date.now() }] },
         { signal, maxTokens: MAX_TOKENS, reasoning: 'low', cacheRetention: 'none' },
       ).result()
       if (signal.aborted) return

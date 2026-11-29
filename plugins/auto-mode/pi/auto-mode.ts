@@ -14,6 +14,8 @@ import { evaluateRules } from '../lib/core/rules.ts'
 import { actionKey, BlockedActions, DenialTracker } from '../lib/core/state.ts'
 import { projectTranscript, renderAction, reviewRequest } from '../lib/core/transcript.ts'
 import type { ToolDescription } from '../lib/core/transcript.ts'
+import { errorText } from '../shared/core/common.ts'
+import { envOverride, findModelBySpec } from '../shared/pi/models.ts'
 
 const ID = 'auto-mode'
 const MODEL_ENV = 'AUTO_MODE_PI_MODEL'
@@ -59,7 +61,7 @@ function toolDescription(tool: ToolInfo | undefined): ToolDescription | undefine
 }
 
 function configuredModel(config: AutoModeConfig): { spec: string, source: 'env' | 'config' } | undefined {
-  const override = process.env[MODEL_ENV]?.trim()
+  const override = envOverride(MODEL_ENV)
   if (override) {
     return { spec: override, source: 'env' }
   }
@@ -74,8 +76,7 @@ function reviewerModel(ctx: ExtensionContext, config: AutoModeConfig) {
   if (!configured) {
     return { model: ctx.model, configured: undefined }
   }
-  const slash = configured.spec.indexOf('/')
-  const model = slash > 0 ? ctx.modelRegistry.find(configured.spec.slice(0, slash), configured.spec.slice(slash + 1)) : undefined
+  const model = findModelBySpec(ctx.modelRegistry, configured.spec)
   return { model, configured }
 }
 
@@ -162,7 +163,7 @@ export default function (pi: ExtensionAPI) {
         denyRules(config.policy),
       )
     } catch (error) {
-      return { decision: 'error', stage: 1, reason: error instanceof Error ? error.message : String(error), usage: [] }
+      return { decision: 'error', stage: 1, reason: errorText(error), usage: [] }
     }
   }
 

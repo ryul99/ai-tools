@@ -1,3 +1,5 @@
+import { messageText } from '../../shared/core/common.ts'
+
 import { READ_ONLY_TOOLS } from './fast-path.ts'
 
 interface EntryLike {
@@ -38,16 +40,6 @@ export function renderAction(toolName: string, input: unknown): string {
   return `${toolName} ${JSON.stringify(clipValues(input), null, 1)}`
 }
 
-function userText(content: unknown): string {
-  if (typeof content === 'string') {
-    return content
-  }
-  if (!Array.isArray(content)) {
-    return ''
-  }
-  return content.map(block => block?.type === 'text' ? block.text : block?.type === 'image' ? '[image]' : '').filter(Boolean).join('\n')
-}
-
 /**
  * The classifier's view of the session: the user's messages and the agent's actions, without the
  * agent's prose, its reasoning, or any tool output, so that neither the agent nor content it read
@@ -59,7 +51,7 @@ export function projectTranscript(entries: EntryLike[], pendingCallId?: string):
   for (const entry of entries) {
     const message = entry.type === 'message' ? entry.message : undefined
     if (message?.role === 'user') {
-      const text = userText(message.content).trim()
+      const text = messageText(message.content).trim()
       if (text !== '') {
         if (firstUser < 0) {
           firstUser = items.length

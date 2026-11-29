@@ -1,23 +1,22 @@
 import type { ExtensionAPI, ExtensionContext, Theme } from '@earendil-works/pi-coding-agent'
-import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
-import type { Component, TuiMouseEvent, TuiMouseEventResult } from '@earendil-works/pi-tui'
+import { wrapTextWithAnsi } from '@earendil-works/pi-tui'
 
 import { lessonPrompt, parseLesson } from '../lib/core/lesson.ts'
 import type { Lesson } from '../lib/core/lesson.ts'
+import { createButtonWidget } from '../shared/pi/button-widget.ts'
+import { envOverride, findModelBySpec } from '../shared/pi/models.ts'
 
 const ID = 'english-lecturer'
 const TIMEOUT_MS = 60_000
-const WIDGET_PAD_X = 1
 const CLOSE_LABEL = '[ Close ]'
 
 function lessonModel(ctx: ExtensionContext) {
-  const override = process.env.ENGLISH_LECTURER_PI_MODEL?.trim()
+  const override = envOverride('ENGLISH_LECTURER_PI_MODEL')
   if (!override) {
     return ctx.model
   }
-  const slash = override.indexOf('/')
 
-  return slash > 0 ? ctx.modelRegistry.find(override.slice(0, slash), override.slice(slash + 1)) : undefined
+  return findModelBySpec(ctx.modelRegistry, override)
 }
 
 function displayLine(text: string): string {
@@ -55,109 +54,22 @@ function buildContentLines(lesson: Lesson | undefined, theme: Theme): ContentLin
   ]
 }
 
-function createLessonWidget(lesson: Lesson | undefined, theme: Theme, onClose: () => void): Component {
-  let cachedWidth: number | undefined
-  let cachedLines: string[] | undefined
-  let actionRow = 0
-  let closeStartCol = 0
-  let closeEndCol = 0
-  let pressed = false
-  let pressedInside = false
-  let handledRelease = false
-
-  const invalidate = () => {
-    cachedWidth = undefined
-    cachedLines = undefined
-  }
-
-  const isOnClose = (x: number, y: number): boolean => y === actionRow && x >= closeStartCol && x < closeEndCol
-
-  const component: Component = {
-    render(width: number): string[] {
-      const safeWidth = Math.max(1, width)
-      if (cachedLines && cachedWidth === safeWidth) return cachedLines
-
-      const pad = safeWidth > WIDGET_PAD_X * 2 ? ' '.repeat(WIDGET_PAD_X) : ''
-      const padWidth = pad.length
-      const contentWidth = Math.max(1, safeWidth - padWidth * 2)
+function createLessonWidget(lesson: Lesson | undefined, theme: Theme, onClose: () => void) {
+  return createButtonWidget<'close'>({
+    theme,
+    buttons: [{ action: 'close', label: CLOSE_LABEL }],
+    renderBody: (contentWidth, bodyTheme) => {
       const lines: string[] = []
-
-      for (const { text, indent } of buildContentLines(lesson, theme)) {
+      for (const { text, indent } of buildContentLines(lesson, bodyTheme)) {
         const indentText = ' '.repeat(indent)
         for (const wrapped of wrapTextWithAnsi(text, Math.max(1, contentWidth - indent))) {
-          lines.push(truncateToWidth(`${pad}${indentText}${wrapped}`, safeWidth))
+          lines.push(`${indentText}${wrapped}`)
         }
       }
-
-      actionRow = lines.length
-      closeStartCol = padWidth
-      closeEndCol = Math.min(safeWidth, closeStartCol + visibleWidth(CLOSE_LABEL))
-      const styled = theme.fg('muted', CLOSE_LABEL)
-      const button = pressed && pressedInside ? theme.inverse(styled) : styled
-      lines.push(truncateToWidth(`${pad}${button}`, safeWidth, ''))
-
-      cachedWidth = safeWidth
-      cachedLines = lines
       return lines
     },
-
-    handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-      if (!cachedLines || cachedWidth !== Math.max(1, event.width)) {
-        component.render(event.width)
-      }
-
-      if (event.type === 'press') {
-        if (event.button !== 'left' || !isOnClose(event.x, event.y)) return undefined
-        pressed = true
-        pressedInside = true
-        handledRelease = false
-        invalidate()
-        return { handled: true, capture: true, render: true }
-      }
-
-      if (event.type === 'drag') {
-        if (!pressed) return undefined
-        const nextInside = isOnClose(event.x, event.y)
-        if (nextInside !== pressedInside) {
-          pressedInside = nextInside
-          invalidate()
-          return { handled: true, render: true }
-        }
-        return { handled: true, render: false }
-      }
-
-      if (event.type === 'release') {
-        if (!pressed) return undefined
-        const shouldClose = isOnClose(event.x, event.y)
-        pressed = false
-        pressedInside = false
-        // Alt-screen emits a synthetic click synchronously after release on the same cell.
-        handledRelease = true
-        queueMicrotask(() => {
-          handledRelease = false
-        })
-        invalidate()
-        if (shouldClose) onClose()
-        return { handled: true, render: true }
-      }
-
-      if (event.type === 'click') {
-        if (handledRelease) {
-          handledRelease = false
-          return { handled: true, render: false }
-        }
-        if (event.button !== 'left' || !isOnClose(event.x, event.y)) return undefined
-        onClose()
-        return { handled: true, render: true }
-      }
-
-      return undefined
-    },
-
-    invalidate,
-  }
-
-  return component
+    onAction: () => onClose(),
+  })
 }
 
 export default function (pi: ExtensionAPI) {
