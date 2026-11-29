@@ -178,27 +178,27 @@ export default function (pi: ExtensionAPI) {
     enabled = value
     if (!value) {
       closeWidget(ctx)
-      ctx.ui.notify('English lecturer: disable', 'info')
+      ctx.ui.notify('English lecturer: off', 'info')
     } else {
-      ctx.ui.notify('English lecturer: enable', 'info')
+      ctx.ui.notify('English lecturer: on', 'info')
     }
   }
 
   pi.registerCommand('english-lecturer', {
-    description: '/english-lecturer (enable/disable/close)',
-    getArgumentCompletions: prefix => ['enable', 'disable', 'close']
+    description: '/english-lecturer (on/off/close)',
+    getArgumentCompletions: prefix => ['on', 'off', 'close']
       .filter(item => item.startsWith(prefix.toLowerCase()))
       .map(item => ({ value: item, label: item })),
     handler: async (args, ctx) => {
       const subcommand = args.trim().split(/\s+/)[0]?.toLowerCase()
-      if (subcommand === 'enable') {
+      if (subcommand === 'on') {
         setEnabled(true, ctx)
-      } else if (subcommand === 'disable') {
+      } else if (subcommand === 'off') {
         setEnabled(false, ctx)
       } else if (subcommand === 'close') {
         closeWidget(ctx)
       } else {
-        ctx.ui.notify('Usage: /english-lecturer enable|disable|close', 'warning')
+        ctx.ui.notify('Usage: /english-lecturer on|off|close', 'warning')
       }
     },
   })
