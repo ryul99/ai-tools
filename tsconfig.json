@@ -1,0 +1,30 @@
+{
+  "compilerOptions": {
+    "target": "es2023",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "types": [
+      "node"
+    ],
+    "lib": [
+      "es2023"
+    ]
+  },
+  "include": [
+    "shared",
+    "plugins/auto-mode",
+    "plugins/english-lecturer",
+    "plugins/okf-wiki-handoff",
+    "plugins/you-should-know"
+  ],
+  "exclude": [
+    "node_modules",
+    "plugins/*/shared"
+  ]
+}

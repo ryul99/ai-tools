@@ -2,11 +2,14 @@
   "name": "ryul99-ai-tools",
   "version": "0.1.0",
   "type": "module",
-  "keywords": ["pi-package"],
+  "keywords": [
+    "pi-package"
+  ],
   "repository": "github:ryul99/ai-tools",
   "devDependencies": {
     "@earendil-works/pi-ai": "1.6.0",
-    "@earendil-works/pi-coding-agent": "1.6.0"
+    "@earendil-works/pi-coding-agent": "1.6.0",
+    "typescript": "^5.9.3"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
@@ -24,5 +27,9 @@
       "plugins/tips-engineering/skills",
       "plugins/tips-korean/skills"
     ]
+  },
+  "scripts": {
+    "test": "node --test shared/",
+    "typecheck": "tsc --noEmit"
   }
 }
