@@ -1,0 +1,12 @@
+{
+  "name": "agent-intercom",
+  "version": "0.1.0",
+  "description": "Surfaces unread 1:1 messages from other agent sessions (agent-intercom) on every prompt and registers the agent-intercom MCP server.",
+  "author": {
+    "name": "ryul99",
+    "url": "https://github.com/ryul99"
+  },
+  "homepage": "https://github.com/ryul99/ai-tools",
+  "repository": "https://github.com/ryul99/ai-tools",
+  "keywords": ["intercom", "agents", "mcp", "hooks"]
+}

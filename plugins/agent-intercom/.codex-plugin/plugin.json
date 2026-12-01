@@ -1,0 +1,25 @@
+{
+  "name": "agent-intercom",
+  "version": "0.1.0",
+  "description": "Surfaces unread 1:1 messages from other agent sessions (agent-intercom) on every prompt and registers the agent-intercom MCP server.",
+  "author": {
+    "name": "ryul99",
+    "url": "https://github.com/ryul99"
+  },
+  "homepage": "https://github.com/ryul99/ai-tools",
+  "repository": "https://github.com/ryul99/ai-tools",
+  "keywords": ["intercom", "agents", "mcp", "hooks"],
+  "mcpServers": "./.codex-mcp.json",
+  "interface": {
+    "displayName": "agent-intercom",
+    "shortDescription": "Unread cross-agent messages in every prompt.",
+    "longDescription": "Injects unread messages sent by other agent sessions on this machine into the prompt, and registers the agent-intercom MCP server for sending and reading 1:1 messages between sessions.",
+    "developerName": "ryul99",
+    "category": "Productivity",
+    "capabilities": ["Read", "Write"],
+    "websiteURL": "https://github.com/ryul99/ai-tools",
+    "defaultPrompt": [
+      "Check your inbox for messages from other agents."
+    ]
+  }
+}
