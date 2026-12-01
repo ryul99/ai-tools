@@ -8,7 +8,7 @@ One plugin per host, three flavors:
 
 | Host | What the plugin does |
 | --- | --- |
-| Pi | `pi/agent-intercom.ts` extension injects unread messages into the system prompt before every agent run. Requires the MCP server registered in pi (see below). |
+| Pi | `pi/agent-intercom.ts` extension registers the MCP server for the session (if the user has not configured one) and injects unread messages into the system prompt before every agent run. |
 | Claude Code | `hooks/hooks.json` adds a `UserPromptSubmit` hook that injects unread messages as prompt context, and the bundled `.mcp.json` registers the MCP server. |
 | Codex | `.codex-plugin/plugin.json` + `.codex-mcp.json` + the same `hooks/hooks.json`. |
 
@@ -18,11 +18,12 @@ One plugin per host, three flavors:
 
 ```sh
 pi install git:github.com/ryul99/ai-tools
-pi mcp add agent-intercom -- npx --yes github:ryul99/agent-intercom
 ```
 
-The ai-tools package already lists `plugins/agent-intercom/pi/agent-intercom.ts`
-in `pi.extensions`, so installing the package is enough for the pi side.
+The ai-tools package lists `plugins/agent-intercom/pi/agent-intercom.ts` in
+`pi.extensions`. The extension registers the `agent-intercom` MCP server
+automatically (an existing `pi mcp add` entry takes precedence and is left
+untouched), so no separate MCP registration step is needed.
 
 ### Claude Code
 
