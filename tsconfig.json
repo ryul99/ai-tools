@@ -18,6 +18,7 @@
   },
   "include": [
     "shared",
+    "plugins/agent-intercom",
     "plugins/auto-mode",
     "plugins/english-lecturer",
     "plugins/okf-wiki-handoff",
