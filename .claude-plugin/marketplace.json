@@ -33,6 +33,11 @@
       "description": "Experimental Claude Code mod with Codex-style context management: a kept OKF handoff note, reminders before the context runs out, and fresh context windows that hold only the note"
     },
     {
+      "name": "agent-intercom",
+      "source": "./plugins/agent-intercom",
+      "description": "Surface unread 1:1 messages from other agent sessions on every prompt and register the agent-intercom MCP server"
+    },
+    {
       "name": "tips-korean",
       "source": "./plugins/tips-korean",
       "description": "A growing collection of lazily loaded tips for Korean users, the Korean language, and Korea-related contexts"
