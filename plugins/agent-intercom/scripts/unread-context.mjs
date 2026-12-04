@@ -3,10 +3,12 @@
 // Prints hookSpecificOutput JSON that injects unread agent-intercom messages
 // into the prompt as context. Never blocks the prompt; on any error prints nothing.
 //
-// Matches this tool session by the MCP server's parent pid (the plugin hook and
-// the MCP server are both children of the same tool process). Falls back to the
-// newest session when no pid match is found.
+// The MCP server records its own parent as toolPid, and that parent is the
+// `npx` launcher rather than the tool itself. So this session is the one whose
+// toolPid hangs off this hook's nearest ancestor. With no such session it prints
+// nothing: another session's inbox would show mail this session cannot mark read.
 
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -39,12 +41,8 @@ function main() {
     if (session) sessions.push(session);
   }
 
-  let own = sessions.filter((s) => s.toolPid === process.ppid);
-  if (own.length === 0) {
-    own = [...sessions].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-  }
-  if (own.length === 0) process.exit(0);
-  const session = own[own.length - 1];
+  const session = findOwnSession(sessions, parentPids());
+  if (!session) process.exit(0);
 
   let unread = [];
   try {
@@ -77,6 +75,32 @@ function main() {
       },
     }),
   );
+}
+
+// The nearest ancestor wins: a pi session's toolPid hangs off the terminal
+// shell, which can also be an ancestor of this hook further up.
+function findOwnSession(sessions, parentOf) {
+  for (let pid = process.ppid; pid > 1; pid = parentOf.get(pid)) {
+    const own = sessions.filter((s) => parentOf.get(s.toolPid) === pid);
+    // Several when the tool restarted its MCP server; the newest is the live one
+    if (own.length > 0) return own.sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+  }
+  return undefined;
+}
+
+function parentPids() {
+  const parentOf = new Map();
+  let table = "";
+  try {
+    table = execFileSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" });
+  } catch {
+    return parentOf;
+  }
+  for (const line of table.split("\n")) {
+    const [pid, ppid] = line.trim().split(/\s+/).map(Number);
+    if (pid) parentOf.set(pid, ppid);
+  }
+  return parentOf;
 }
 
 main();

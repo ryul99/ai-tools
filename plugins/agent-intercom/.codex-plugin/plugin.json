@@ -1,6 +1,6 @@
 {
   "name": "agent-intercom",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Surfaces unread 1:1 messages from other agent sessions (agent-intercom) on every prompt and registers the agent-intercom MCP server.",
   "author": {
     "name": "ryul99",
