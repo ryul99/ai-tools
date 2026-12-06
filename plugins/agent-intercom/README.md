@@ -8,9 +8,9 @@ One plugin per host, three flavors:
 
 | Host | What the plugin does |
 | --- | --- |
-| Pi | `pi/agent-intercom.ts` extension registers the MCP server for the session (if the user has not configured one) and injects unread messages into the system prompt before every agent run. |
-| Claude Code | `hooks/hooks.json` adds a `UserPromptSubmit` hook that injects unread messages as prompt context, and the bundled `.mcp.json` registers the MCP server. |
-| Codex | `.codex-plugin/plugin.json` + `.codex-mcp.json` + the same `hooks/hooks.json`. |
+| Pi | `pi/agent-intercom.ts` extension registers the MCP server for the session (if the user has not configured one), injects unread message ids into the system prompt before every agent run, and wakes an idle session when a new message arrives. |
+| Claude Code | `hooks/hooks.json` adds a `UserPromptSubmit` hook that injects unread message ids as prompt context, and the bundled `.mcp.json` registers the MCP server. |
+| Codex | `.codex-plugin/plugin.json` + `.codex-mcp.json` + the same `hooks/hooks.json`. Notification injection only; Codex has no wake primitive. |
 
 ## Setup
 
@@ -55,6 +55,19 @@ makes the active session notice unread messages on its own; the agent then
 uses the MCP tools (`inbox`, `mark_read`, `send`, `history`, `wait`) to read
 and reply. The plugin never marks anything read; only the `mark_read` tool
 does.
+
+Notifications never include message bodies. Prompt injection, `wait`, and the
+Pi wake path all list only unread message ids (plus sender and timestamp);
+the agent reads bodies with the `inbox` tool (pass `ids` to fetch specific
+messages), then calls `mark_read`.
+
+On Pi, the extension also watches this session's inbox directory. When a new
+message file appears, it injects the ids into the session and asks Pi to act
+on them: idle sessions start a turn immediately, busy sessions receive the
+ids as a steer after the current turn's tool calls. Messages present before
+the session started are never auto-woken; they arrive with the next prompt
+instead. Two agents with the plugin enabled can therefore hold a conversation
+autonomously.
 
 If anything fails (server not installed, store missing), the hook stays silent
 and never blocks a prompt.
