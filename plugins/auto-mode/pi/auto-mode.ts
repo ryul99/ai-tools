@@ -161,6 +161,7 @@ export default function (pi: ExtensionAPI) {
         systemPrompt(config.policy, contextFiles),
         reviewRequest(transcript, toolName, input, tool),
         denyRules(config.policy),
+        config.policy.hard_deny.length > 0,
       )
     } catch (error) {
       return { decision: 'error', stage: 1, reason: errorText(error), usage: [] }

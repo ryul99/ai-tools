@@ -33,6 +33,8 @@ Create `~/.pi/agent/auto-mode.json` (reloaded on change):
   where `*` matches any text
 - `soft_deny` / `allow` / `environment` — plain-English policy lists;
   write `"$defaults"` to keep the built-in entries
+- `hard_deny` — rules the reviewer blocks even if you asked for the action;
+  none by default, write your own (same label format as `soft_deny`)
 
 After 3 consecutive blocks (or 20 in a session), auto mode pauses and asks
 you about each action that needs review. It is a best-effort guardrail, not a

@@ -1,4 +1,4 @@
-import { correctionInstruction, namesRule, STAGE1_INSTRUCTION, STAGE2_INSTRUCTION } from './policy.ts'
+import { correctionInstruction, namesRule, stage2Instruction, STAGE1_INSTRUCTION } from './policy.ts'
 
 export interface UsageLike {
   input: number
@@ -80,7 +80,7 @@ export function parseStage2(text: string): { decision: 'allow' | 'block', rule?:
  * usually a false positive, so the review is told so once and re-evaluates; if it still names none,
  * the user decides.
  */
-export async function classify(complete: Complete, systemPrompt: string, request: string, denyRules: string[]): Promise<Verdict> {
+export async function classify(complete: Complete, systemPrompt: string, request: string, denyRules: string[], hasHardDeny = false): Promise<Verdict> {
   const usage: UsageLike[] = []
   const firstTurn = {
     role: 'user',
@@ -100,7 +100,7 @@ export async function classify(complete: Complete, systemPrompt: string, request
     return { decision: 'allow', stage: 1, reason: 'Allowed by the screen.', usage }
   }
 
-  const secondTurn = { role: 'user', content: [{ type: 'text', text: STAGE2_INSTRUCTION }], timestamp: Date.now() }
+  const secondTurn = { role: 'user', content: [{ type: 'text', text: stage2Instruction(hasHardDeny) }], timestamp: Date.now() }
   const review = await complete({ systemPrompt, messages: [firstTurn, screen, secondTurn], maxTokens: STAGE2_MAX_TOKENS })
   if (review.usage) {
     usage.push(review.usage)
@@ -117,7 +117,7 @@ export async function classify(complete: Complete, systemPrompt: string, request
     return { ...parsed, stage: 2, usage }
   }
 
-  const correction = { role: 'user', content: [{ type: 'text', text: correctionInstruction(parsed.rule) }], timestamp: Date.now() }
+  const correction = { role: 'user', content: [{ type: 'text', text: correctionInstruction(parsed.rule, hasHardDeny) }], timestamp: Date.now() }
   const second = await complete({ systemPrompt, messages: [firstTurn, screen, secondTurn, review, correction], maxTokens: STAGE2_MAX_TOKENS })
   if (second.usage) {
     usage.push(second.usage)
