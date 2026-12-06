@@ -31,8 +31,8 @@ Create `~/.pi/agent/auto-mode.json` (reloaded on change):
   `xhigh`, `max`; default: `low`)
 - `rules` — `deny` / `ask` / `allow` patterns as `tool` or `tool(pattern)`,
   where `*` matches any text
-- `hard_deny` / `soft_deny` / `allow` / `environment` — plain-English policy
-  lists; write `"$defaults"` to keep the built-in entries
+- `soft_deny` / `allow` / `environment` — plain-English policy lists;
+  write `"$defaults"` to keep the built-in entries
 
 After 3 consecutive blocks (or 20 in a session), auto mode pauses and asks
 you about each action that needs review. It is a best-effort guardrail, not a

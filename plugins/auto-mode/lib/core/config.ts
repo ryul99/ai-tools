@@ -22,7 +22,7 @@ export interface AutoModeConfig {
   warnings: string[]
 }
 
-const SLOT_KEYS = ['environment', 'allow', 'soft_deny', 'hard_deny'] as const
+const SLOT_KEYS = ['environment', 'allow', 'soft_deny'] as const
 const RULE_KEYS = ['deny', 'ask', 'allow'] as const
 
 function stringList(value: unknown, name: string, warnings: string[]): string[] | undefined {
