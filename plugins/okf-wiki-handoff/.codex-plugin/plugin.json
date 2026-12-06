@@ -13,7 +13,7 @@
   "interface": {
     "displayName": "OKF Wiki Handoff",
     "shortDescription": "Keep a handoff note that survives compaction.",
-    "longDescription": "Prompts the agent to keep a per-session OKF handoff note current, reminds it as work accumulates, shows the note again after the context is compacted, gives long-running subagents notes of their own, and lets it search the notes and read the project's original transcripts, subagents included.",
+    "longDescription": "Keeps a per-session OKF handoff note current, reminds the agent as work accumulates, restores the note after compaction, gives long-running subagents their own, and adds search over notes and original transcripts.",
     "developerName": "ryul99",
     "category": "Productivity",
     "capabilities": ["Write"],

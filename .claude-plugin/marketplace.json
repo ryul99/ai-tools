@@ -25,12 +25,12 @@
     {
       "name": "okf-wiki-handoff",
       "source": "./plugins/okf-wiki-handoff",
-      "description": "Keep a per-session OKF handoff note current and bring it back, with recallable archived originals, after context compaction"
+      "description": "Keep a per-session OKF handoff note across compaction, with search over past notes and original transcripts"
     },
     {
       "name": "okf-wiki-handoff-mod",
       "source": "./plugins/okf-wiki-handoff-mod",
-      "description": "Experimental Claude Code mod with Codex-style context management: a kept OKF handoff note, reminders before the context runs out, and fresh context windows that hold only the note"
+      "description": "Experimental Claude Code mod with Codex-style context management: a handoff note, reminders before compaction, and fresh context windows that hold only the note"
     },
     {
       "name": "agent-intercom",

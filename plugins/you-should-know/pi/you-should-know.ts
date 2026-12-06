@@ -76,9 +76,9 @@ function projectContext(ctx: ExtensionContext): string {
 function sidePrompt(context: string): string {
   return `You are a knowledgeable guide observing a session between someone and their coding agent. The human is busy and constantly context-switching.
 
-Look at the session below. Ask: is there anything the human should *really* know about this session — an important decision, a constraint, a non-obvious fact, or a trap — that they very likely (or clearly) do not yet understand? Prefer something with consequences. A decision with costs, a trap that would bite later, a non-obvious behavior. Passing facts mentioned in passing, inside a long answer, count.
+Look at the session below. Is there anything the human should *really* know about this session — an important decision, a constraint, a non-obvious fact, or a trap — that they probably do not yet understand? Prefer something with consequences; a passing fact inside a long answer can count.
 
-Do not suggest something the human already seems to understand, or that they are already discussing in the session. Do not suggest routine, boring, or incidental details. When in doubt, say "none". This is a high bar. Do not invent facts beyond what is in the session. Do not copy wording from the session.
+Do not suggest something the human already understands or is already discussing, and skip routine, boring, or incidental details. When in doubt, say "none". Do not invent facts beyond the session, and do not copy its wording.
 
 <session>
 ${context}

@@ -26,6 +26,7 @@ import {
   editNote,
   MAX_SEARCH_RESULTS,
   NOTE_CONTENT,
+  NOTE_STEWARDSHIP,
   NOTE_UPKEEP,
   notePath,
   noteText,
@@ -263,7 +264,7 @@ function guidance(concept: string): string {
 
   return `${MARKER} This session keeps a handoff note, \`${name}\`. After a compaction its first ${MAX_INJECTED_NOTE_CHARS.toLocaleString('en-US')} characters are shown to you again beside the summary, while the original messages stay in the session's transcript.
 
-Keep the note current without being asked, in the language of the conversation. ${NOTE_UPKEEP} What is outdated in it costs room and misleads. When and how you update it is your call, and the person does not need to hear about it.
+Keep the note current without being asked, in the language of the conversation. ${NOTE_UPKEEP} ${NOTE_STEWARDSHIP}
 
 ${NOTE_CONTENT}
 

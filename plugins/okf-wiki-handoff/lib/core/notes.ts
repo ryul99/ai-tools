@@ -26,7 +26,7 @@ export type Host = {
 export type Store = { host: Host; root: string; generatedBy: string }
 
 export const NOTE_CONTENT =
-  "The note has no fixed layout: write what you would need to pick the task up with nothing else, such as the goal and what finished looks like, the state of the work including what is uncommitted or waiting on the person, the person's rules in their own wording, the decisions made and the next steps. Record only what the conversation shows, keep names, numbers and error messages exact, and leave out what your instructions already say."
+  'The note has no fixed layout. Write what you need to pick the task up with nothing else: the goal and what finished looks like, the state of the work including what is uncommitted or waiting on the person, the person\'s rules in their own wording, the decisions made, and the next steps. Record only what the conversation shows; keep names, numbers and error messages exact; leave out what your instructions already say.'
 
 /**
  * How a note is kept while the work goes on. A compaction's note-writing prompt
@@ -34,6 +34,10 @@ export const NOTE_CONTENT =
  */
 export const NOTE_UPKEEP =
   'It says where the task stands now and is not a log: when something in it stops being true or stops mattering for the work ahead, change or remove it instead of adding a correction after it.'
+
+/** Shared by the working-agent prompts of the hosts that restate it. */
+export const NOTE_STEWARDSHIP =
+  'What is outdated in it costs room and misleads. When and how you update it is your call, and the person does not need to hear about it.'
 
 const SEARCH_CANDIDATES = 500
 export const MAX_SEARCH_RESULTS = 50

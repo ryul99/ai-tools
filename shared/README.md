@@ -1,6 +1,6 @@
 # shared/
 
-Code shared by the plugins in this repository. Plugins import it through a symlink at the plugin root, for example `plugins/okf-wiki-handoff/shared -> ../../shared`, and never reference paths outside the plugin directory directly (`../../shared/...` from a file in another plugin would break if a plugin directory were copied on its own). The repository as a whole is the unit of distribution, so the symlink target always exists inside it.
+Code shared by the plugins in this repository. Plugins import it through a symlink at the plugin root, for example `plugins/okf-wiki-handoff/shared -> ../../shared`. A plugin never references paths outside its own directory: a copied plugin directory would break on `../../shared`. The repository as a whole is the unit of distribution, so the symlink target always exists inside it.
 
 Two layers, with different rules:
 

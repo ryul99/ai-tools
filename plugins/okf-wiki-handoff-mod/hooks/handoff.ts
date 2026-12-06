@@ -1,7 +1,7 @@
 import type { SessionMessage } from 'claude-code'
 
 import { MARKER, clip, isRecord } from './core/common.ts'
-import { NOTE_CONTENT, NOTE_UPKEEP } from './core/notes.ts'
+import { NOTE_CONTENT, NOTE_STEWARDSHIP, NOTE_UPKEEP } from './core/notes.ts'
 
 export const PLUGIN = 'okf-wiki-handoff-mod'
 export const SECTION_ID = `${PLUGIN}:handoff`
@@ -46,7 +46,7 @@ export function guidanceSection(options: { note: string }): string {
 
 This session keeps a handoff note, \`${options.note}\`. When the context is reset or compacted, the conversation is replaced by this note, while the original messages stay in the session's transcript. A subagent leaves this note alone and is given one of its own once its work runs long.
 
-- Keep the note current as you work, in the language of the conversation. ${NOTE_UPKEEP} Every context window starts by reading all of it, so what is outdated costs room and misleads. When and how you update it is your call, and the person does not need to hear about it.
+- Keep the note current as you work, in the language of the conversation. ${NOTE_UPKEEP} ${NOTE_STEWARDSHIP}
 - ${NOTE_CONTENT}
 - Plan long steps against \`${toolId(TOOL.remaining)}\`. When little context remains, or at a natural checkpoint late in the window, bring the note up to date and call \`${toolId(TOOL.newContext)}\`, so that the window changes at a point you chose.`
 }
@@ -213,7 +213,7 @@ export function urgentReminder(options: { tokens: number; compactAt: number; isT
  * hook does not let happen, so ending the turn again only loops.
  */
 export function heldTurnText(): string {
-  return `A Stop hook (such as /goal's) keeps this turn going, so ${toolId(TOOL.newContext)} cannot take effect in it. Keep working and keep the note current, without ending the turn to wait or calling ${toolId(TOOL.newContext)} again: when the context fills up, automatic compaction replaces the conversation with the note all the same.`
+  return `A Stop hook (such as /goal's) keeps this turn going, so ${toolId(TOOL.newContext)} cannot take effect in it. Keep working and keep the note current. Do not end the turn to wait, and do not call ${toolId(TOOL.newContext)} again: when the context fills up, automatic compaction replaces the conversation with the note all the same.`
 }
 
 export function heldTurnNotice(): string {
