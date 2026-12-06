@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
+import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync, watch, type FSWatcher } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -12,6 +13,7 @@ interface SessionRecord {
   id: string
   tool: string
   label: string
+  pid: number
   toolPid: number
   startedAt: string
 }
@@ -37,6 +39,38 @@ function intercomHome(): string {
   return process.env.INTERCOM_HOME ?? join(homedir(), '.local', 'share', 'agent-intercom')
 }
 
+// pi spawns the MCP server indirectly (npx -> sh -c -> node), so the recorded
+// pid is a descendant of pi's own pid, never pi's pid itself.
+function parentPids(): Map<number, number> {
+  const parentOf = new Map<number, number>()
+  try {
+    const table = execFileSync('ps', ['-A', '-o', 'pid=,ppid='], {
+      encoding: 'utf8',
+      timeout: 2000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    for (const line of table.split('\n')) {
+      const [pid, ppid] = line.trim().split(/\s+/).map(Number)
+      if (pid) parentOf.set(pid, ppid)
+    }
+  } catch {
+  }
+  return parentOf
+}
+
+function hasAncestor(pid: number, ancestor: number, parentOf: Map<number, number>): boolean {
+  const seen = new Set<number>()
+  let current = pid
+  while (current > 1 && !seen.has(current)) {
+    if (current === ancestor) return true
+    seen.add(current)
+    const parent = parentOf.get(current)
+    if (parent === undefined) return false
+    current = parent
+  }
+  return current === ancestor
+}
+
 function findOwnSession(home: string): SessionRecord | undefined {
   let names: string[]
   try {
@@ -50,11 +84,13 @@ function findOwnSession(home: string): SessionRecord | undefined {
     const session = readJson<SessionRecord>(join(home, 'sessions', name))
     if (session) sessions.push(session)
   }
-  // The pi process is the parent of the agent-intercom MCP server, and this
-  // extension runs inside that same process.
-  const own = sessions.filter(s => s.toolPid === process.pid)
-  if (own.length > 0) return own[own.length - 1]
-  return sessions.filter(s => s.tool === 'pi').sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0]
+  const parentOf = parentPids()
+  const matches = sessions.filter(
+    s =>
+      (typeof s.pid === 'number' && hasAncestor(s.pid, process.pid, parentOf)) ||
+      (typeof s.toolPid === 'number' && hasAncestor(s.toolPid, process.pid, parentOf)),
+  )
+  return matches.sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0]
 }
 
 function readUnread(home: string, sessionId: string): MessageRecord[] {
@@ -110,6 +146,7 @@ export default function agentIntercom(pi: ExtensionAPI): void {
   let watcher: FSWatcher | undefined
   let wakeTimer: ReturnType<typeof setTimeout> | undefined
   let setupTimer: ReturnType<typeof setTimeout> | undefined
+  let notify: ((message: string, type?: 'info' | 'warning' | 'error') => void) | undefined
   const seenIds = new Set<string>()
 
   const wakeIfFresh = () => {
@@ -167,16 +204,25 @@ export default function agentIntercom(pi: ExtensionAPI): void {
     if (session && startWatching(session)) return
     if (attempt < MAX_SETUP_ATTEMPTS) {
       setupTimer = setTimeout(() => setupWatcher(attempt + 1), RETRY_MS)
+      return
     }
+    notify?.(
+      session
+        ? 'agent-intercom: failed to watch the inbox directory; new-message wake is disabled for this session. Prompt-time unread injection still works.'
+        : 'agent-intercom: could not identify this session from the registry; new-message wake is disabled for this session.',
+      'warning',
+    )
   }
 
-  pi.on('session_start', () => {
+  pi.on('session_start', (_event, ctx) => {
+    notify = (message, type) => ctx.ui.notify(message, type)
     // The MCP server registers this session asynchronously, so retry for a
     // while instead of watching nothing.
     setupTimer = setTimeout(() => setupWatcher(0), RETRY_MS)
   })
 
   pi.on('session_shutdown', () => {
+    notify = undefined
     clearTimeout(setupTimer)
     clearTimeout(wakeTimer)
     try {
