@@ -233,7 +233,7 @@ export default function (pi: ExtensionAPI) {
     let content: string | undefined
     if (!urgentSent && pi.getActiveTools().includes('new_context')) {
       const limits = contextLimits(ctx)
-      if (limits?.compactAt !== undefined && tokens >= limits.compactAt - limits.contextWindow * marginPercent / 100) {
+      if (limits?.compactAt !== undefined && tokens >= limits.compactAt * (1 - marginPercent / 100)) {
         urgentSent = true
         const remaining = Math.max(0, limits.compactAt - tokens).toLocaleString('en-US')
         content = `About ${remaining} tokens remain before automatic compaction. Update the note, call new_context, and end with a one-line status.`

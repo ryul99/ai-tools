@@ -27,7 +27,7 @@ their location. In Pi, the bundle is `$PI_CODING_AGENT_DIR/okf-handoff` (or
 - `OKF_HANDOFF_REMIND_TOKENS` — context tokens between note-update reminders
   (default `25000`)
 - `OKF_HANDOFF_MARGIN_PERCENT` (Pi) — how close to automatic compaction to
-  prompt `new_context` (default `5`)
+  prompt `new_context`, as a percentage of its threshold (default `5`)
 - `OKF_HANDOFF_CLI=claude|codex` — override host detection for the hook
   script
 

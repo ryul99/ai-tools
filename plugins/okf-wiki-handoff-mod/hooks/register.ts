@@ -448,7 +448,7 @@ async function dueReminder($: EngineInterface): Promise<string | undefined> {
   let text: string | undefined
   if (
     current.compactAt !== undefined &&
-    tokens >= current.compactAt - (context.window * runtime.marginPercent) / 100 &&
+    tokens >= current.compactAt * (1 - runtime.marginPercent / 100) &&
     record.urgedWrites !== writes
   ) {
     record.urgedWrites = writes
