@@ -4,32 +4,23 @@ import { wrapTextWithAnsi } from '@earendil-works/pi-tui'
 import { lessonPrompt, parseLesson } from '../lib/core/lesson.ts'
 import type { Lesson } from '../lib/core/lesson.ts'
 import { createButtonWidget } from '../shared/pi/button-widget.ts'
-import { envOverride, findModelBySpec } from '../shared/pi/models.ts'
+import { addTokenUsage, emptyTokenUsage, formatTokenUsage } from '../shared/core/token-usage.ts'
+import type { TokenUsage } from '../shared/core/token-usage.ts'
+import { modelStatusLine, resolveModel } from '../shared/pi/models.ts'
+import { registerSubcommands } from '../shared/pi/subcommands.ts'
 
 const ID = 'english-lecturer'
+const MODEL_ENV = 'ENGLISH_LECTURER_PI_MODEL'
 const TIMEOUT_MS = 60_000
 const CLOSE_LABEL = '[ Close ]'
 
-interface Stats {
+interface Stats extends TokenUsage {
   shown: number
   failed: number
-  input: number
-  cacheRead: number
-  cacheWrite: number
 }
 
 function newStats(): Stats {
-  return { shown: 0, failed: 0, input: 0, cacheRead: 0, cacheWrite: 0 }
-}
-
-function lessonModel(ctx: ExtensionContext) {
-  const override = envOverride('ENGLISH_LECTURER_PI_MODEL')
-  if (!override) {
-    return { model: ctx.model, configured: undefined as { spec: string } | undefined }
-  }
-
-  const model = findModelBySpec(ctx.modelRegistry, override)
-  return { model, configured: { spec: override } as { spec: string } | undefined }
+  return { shown: 0, failed: 0, ...emptyTokenUsage() }
 }
 
 function displayLine(text: string): string {
@@ -91,18 +82,11 @@ export default function (pi: ExtensionAPI) {
   let stats = newStats()
 
   function showStatus(ctx: ExtensionContext) {
-    const { model, configured } = lessonModel(ctx)
-    const source = configured ? 'ENGLISH_LECTURER_PI_MODEL' : 'session model'
-    const modelLine = model
-      ? `Lesson model: ${model.provider}/${model.id} (${source}) (effort: low)`
-      : configured
-        ? `Lesson model: unavailable (ENGLISH_LECTURER_PI_MODEL=${configured.spec} not found)`
-        : 'Lesson model: unavailable'
     ctx.ui.notify([
       `English lecturer: ${enabled ? 'on' : 'off'}`,
-      modelLine,
+      modelStatusLine('Lesson model', MODEL_ENV, resolveModel(ctx, MODEL_ENV), 'low'),
       `Lessons: ${stats.shown + stats.failed} (${stats.shown} shown, ${stats.failed} failed)`,
-      `Tokens: ${stats.input} input, ${stats.cacheRead} cache read, ${stats.cacheWrite} cache write`,
+      `Tokens: ${formatTokenUsage(stats)}`,
     ].join('\n'), 'info')
   }
 
@@ -126,30 +110,19 @@ export default function (pi: ExtensionAPI) {
     }
   }
 
-  pi.registerCommand('english-lecturer', {
+  registerSubcommands(pi, ID, {
     description: '/english-lecturer (on/off/status/close)',
-    getArgumentCompletions: prefix => ['on', 'off', 'status', 'close']
-      .filter(item => item.startsWith(prefix.toLowerCase()))
-      .map(item => ({ value: item, label: item })),
-    handler: async (args, ctx) => {
-      const subcommand = args.trim().split(/\s+/)[0]?.toLowerCase() || 'status'
-      if (subcommand === 'on') {
-        setEnabled(true, ctx)
-      } else if (subcommand === 'off') {
-        setEnabled(false, ctx)
-      } else if (subcommand === 'close') {
-        closeWidget(ctx)
-      } else if (subcommand === 'status') {
-        showStatus(ctx)
-      } else {
-        ctx.ui.notify('Usage: /english-lecturer on|off|status|close', 'warning')
-      }
+    handlers: {
+      on: ctx => setEnabled(true, ctx),
+      off: ctx => setEnabled(false, ctx),
+      status: showStatus,
+      close: closeWidget,
     },
   })
 
   async function teach(ctx: ExtensionContext, text: string, request: AbortController) {
     try {
-      const { model } = lessonModel(ctx)
+      const { model } = resolveModel(ctx, MODEL_ENV)
       if (!model) {
         throw new Error('No lesson model available. Check the session model or ENGLISH_LECTURER_PI_MODEL (provider/model-id).')
       }
@@ -160,12 +133,7 @@ export default function (pi: ExtensionAPI) {
       if (signal.aborted || response.stopReason !== 'stop') {
         throw new Error('The lesson request did not complete.')
       }
-      const usage = (response as { usage?: { input?: number, cacheRead?: number, cacheWrite?: number } }).usage
-      if (usage) {
-        stats.input += usage.input ?? 0
-        stats.cacheRead += usage.cacheRead ?? 0
-        stats.cacheWrite += usage.cacheWrite ?? 0
-      }
+      addTokenUsage(stats, (response as { usage?: Partial<TokenUsage> }).usage)
       const lesson = parseLesson(response.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n'))
       if (!lesson) {
         throw new Error('The model did not return a lesson.')

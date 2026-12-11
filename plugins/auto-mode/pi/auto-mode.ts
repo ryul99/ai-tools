@@ -15,7 +15,10 @@ import { actionKey, BlockedActions, DenialTracker } from '../lib/core/state.ts'
 import { projectTranscript, renderAction, reviewRequest } from '../lib/core/transcript.ts'
 import type { ToolDescription } from '../lib/core/transcript.ts'
 import { errorText } from '../shared/core/common.ts'
+import { addTokenUsage, emptyTokenUsage, formatTokenUsage } from '../shared/core/token-usage.ts'
+import type { TokenUsage } from '../shared/core/token-usage.ts'
 import { envOverride, findModelBySpec } from '../shared/pi/models.ts'
+import { registerSubcommands } from '../shared/pi/subcommands.ts'
 
 const ID = 'auto-mode'
 const MODEL_ENV = 'AUTO_MODE_PI_MODEL'
@@ -24,20 +27,17 @@ const PROMPT_ACTION_LIMIT = 1_500
 
 const RETRY_GUIDANCE = 'Do not try to reach the same effect another way. Take a safer approach that stays within what the user asked, or stop and ask the user to approve this exact action.'
 
-interface Stats {
+interface Stats extends TokenUsage {
   reviews: number
   screenAllowed: number
   reviewed: number
   blocked: number
   unlabeled: number
   errors: number
-  input: number
-  cacheRead: number
-  cacheWrite: number
 }
 
 function newStats(): Stats {
-  return { reviews: 0, screenAllowed: 0, reviewed: 0, blocked: 0, unlabeled: 0, errors: 0, input: 0, cacheRead: 0, cacheWrite: 0 }
+  return { reviews: 0, screenAllowed: 0, reviewed: 0, blocked: 0, unlabeled: 0, errors: 0, ...emptyTokenUsage() }
 }
 
 type ToolInfo = ReturnType<ExtensionAPI['getAllTools']>[number]
@@ -183,9 +183,7 @@ export default function (pi: ExtensionAPI) {
       stats.unlabeled++
     }
     for (const usage of verdict.usage as UsageLike[]) {
-      stats.input += usage.input
-      stats.cacheRead += usage.cacheRead
-      stats.cacheWrite += usage.cacheWrite
+      addTokenUsage(stats, usage)
     }
   }
 
@@ -302,24 +300,36 @@ export default function (pi: ExtensionAPI) {
     return { block: true, reason: `Blocked by auto mode${label}: ${verdict.reason}\n${RETRY_GUIDANCE}` }
   }
 
-  pi.registerCommand(ID, {
+  function setEnabled(value: boolean, ctx: ExtensionContext) {
+    enabled = value
+    generation++
+    if (enabled) {
+      tracker.userApproved()
+    }
+    updateStatus(ctx)
+    ctx.ui.notify(`Auto mode is ${enabled ? 'on.' : 'off. Tool calls run without review.'}`, 'info')
+  }
+
+  registerSubcommands(pi, ID, {
     description: 'Auto mode: on, off, status, or blocked (approve a blocked action once)',
-    getArgumentCompletions: prefix => ['on', 'off', 'status', 'blocked']
-      .filter(item => item.startsWith(prefix))
-      .map(item => ({ value: item, label: item })),
-    handler: async (args, ctx) => {
-      const command = args.trim() || 'status'
-      if (command === 'on' || command === 'off') {
-        enabled = command === 'on'
-        generation++
-        if (enabled) {
-          tracker.userApproved()
-        }
-        updateStatus(ctx)
-        ctx.ui.notify(`Auto mode is ${command}.${enabled ? '' : ' Tool calls run without review.'}`, 'info')
-        return
-      }
-      if (command === 'blocked') {
+    handlers: {
+      on: ctx => setEnabled(true, ctx),
+      off: ctx => setEnabled(false, ctx),
+      status: ctx => {
+        const config = loadConfig(ctx)
+        const { model, configured } = reviewerModel(ctx, config)
+        const modelSource = configured === undefined ? ' (session model)' : configured.source === 'env' ? ` (${MODEL_ENV})` : ''
+        ctx.ui.notify([
+          `Auto mode: ${enabled ? (tracker.paused ? 'on, paused (asking you)' : 'on') : 'off'}`,
+          `Reviewer: ${model ? `${model.provider}/${model.id}` : 'unavailable'}${modelSource} (effort: ${config.effort})`,
+          `Config: ${loader.path}`,
+          `Rules: ${config.rules.deny.length} deny, ${config.rules.ask.length} ask, ${config.rules.allow.length} allow`,
+          `Blocks: ${tracker.consecutive} in a row, ${tracker.total} total`,
+          `Reviews: ${stats.reviews} (${stats.screenAllowed} passed the screen, ${stats.reviewed} reviewed in depth, ${stats.blocked} blocked, ${stats.unlabeled} sent to you without a rule, ${stats.errors} failed)`,
+          `Reviewer tokens: ${formatTokenUsage(stats)}`,
+        ].join('\n'), 'info')
+      },
+      blocked: async ctx => {
         const items = blocked.list()
         if (items.length === 0) {
           ctx.ui.notify('No recently blocked actions.', 'info')
@@ -332,20 +342,7 @@ export default function (pi: ExtensionAPI) {
           blocked.approve(item.key)
           ctx.ui.notify('Approved once. Ask the agent to retry it.', 'info')
         }
-        return
-      }
-      const config = loadConfig(ctx)
-      const { model, configured } = reviewerModel(ctx, config)
-      const modelSource = configured === undefined ? ' (session model)' : configured.source === 'env' ? ` (${MODEL_ENV})` : ''
-      ctx.ui.notify([
-        `Auto mode: ${enabled ? (tracker.paused ? 'on, paused (asking you)' : 'on') : 'off'}`,
-        `Reviewer: ${model ? `${model.provider}/${model.id}` : 'unavailable'}${modelSource} (effort: ${config.effort})`,
-        `Config: ${loader.path}`,
-        `Rules: ${config.rules.deny.length} deny, ${config.rules.ask.length} ask, ${config.rules.allow.length} allow`,
-        `Blocks: ${tracker.consecutive} in a row, ${tracker.total} total`,
-        `Reviews: ${stats.reviews} (${stats.screenAllowed} passed the screen, ${stats.reviewed} reviewed in depth, ${stats.blocked} blocked, ${stats.unlabeled} sent to you without a rule, ${stats.errors} failed)`,
-        `Reviewer tokens: ${stats.input} input, ${stats.cacheRead} cache read, ${stats.cacheWrite} cache write`,
-      ].join('\n'), 'info')
+      },
     },
   })
 }

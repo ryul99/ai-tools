@@ -4,6 +4,8 @@ import { readdirSync, readFileSync, watch, type FSWatcher } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
+import { registerSubcommands } from '../shared/pi/subcommands.ts'
+
 const ID = 'agent-intercom'
 const RETRY_MS = 500
 const MAX_SETUP_ATTEMPTS = 20
@@ -229,39 +231,32 @@ export default function agentIntercom(pi: ExtensionAPI): void {
     )
   }
 
-  pi.registerCommand('intercom', {
+  registerSubcommands(pi, 'intercom', {
     description: 'Agent intercom: status',
-    getArgumentCompletions: prefix => ['status']
-      .filter(item => item.startsWith(prefix.toLowerCase()))
-      .map(item => ({ value: item, label: item })),
-    handler: async (args, ctx) => {
-      const command = args.trim().split(/\s+/)[0]?.toLowerCase() || 'status'
-      if (command !== 'status') {
-        ctx.ui.notify('Usage: /intercom status', 'warning')
-        return
-      }
-
-      const home = intercomHome()
-      const session = findOwnSession(home)
-      const unread = session ? readUnread(home, session.id).length : 0
-      const wake = watcher && watchedSession?.id === session?.id
-        ? 'active'
-        : setupTimer
-          ? 'connecting'
-          : 'unavailable'
-      const lines = [
-        'Agent intercom',
-        session
-          ? `Session: ${session.label} (${session.tool}, ${session.id})`
-          : 'Session: not registered',
-        `Wake: ${wake}`,
-        `Unread: ${unread}`,
-      ]
-      if (wake === 'unavailable') {
-        if (lastWakeError) lines.push(`Last error: ${lastWakeError}`)
-        lines.push('Fallback: unread messages are injected with the next prompt.')
-      }
-      ctx.ui.notify(lines.join('\n'), wake === 'unavailable' ? 'warning' : 'info')
+    handlers: {
+      status: ctx => {
+        const home = intercomHome()
+        const session = findOwnSession(home)
+        const unread = session ? readUnread(home, session.id).length : 0
+        const wake = watcher && watchedSession?.id === session?.id
+          ? 'active'
+          : setupTimer
+            ? 'connecting'
+            : 'unavailable'
+        const lines = [
+          'Agent intercom',
+          session
+            ? `Session: ${session.label} (${session.tool}, ${session.id})`
+            : 'Session: not registered',
+          `Wake: ${wake}`,
+          `Unread: ${unread}`,
+        ]
+        if (wake === 'unavailable') {
+          if (lastWakeError) lines.push(`Last error: ${lastWakeError}`)
+          lines.push('Fallback: unread messages are injected with the next prompt.')
+        }
+        ctx.ui.notify(lines.join('\n'), wake === 'unavailable' ? 'warning' : 'info')
+      },
     },
   })
 

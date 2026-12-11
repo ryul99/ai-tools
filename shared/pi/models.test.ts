@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 
-import { envOverride, findModelBySpec } from './models.ts'
+import { envOverride, findModelBySpec, modelStatusLine, resolveModel } from './models.ts'
 
 const ORIGINAL = process.env.RYUL99_TEST_MODEL
 
@@ -42,4 +42,39 @@ test('findModelBySpec rejects malformed specs', () => {
   assert.equal(findModelBySpec(registry, 'no-slash'), undefined)
   assert.equal(findModelBySpec(registry, '/leading-slash'), undefined)
   assert.equal(findModelBySpec(registry, ''), undefined)
+})
+
+const sessionModel = { provider: 'anthropic', id: 'session' }
+const registry = { find: (provider: string, modelId: string) => (provider === 'openai' && modelId === 'gpt' ? { provider, id: modelId } : undefined) }
+
+test('resolveModel uses the session model when the environment names none', () => {
+  delete process.env.RYUL99_TEST_MODEL
+  assert.deepEqual(resolveModel({ model: sessionModel, modelRegistry: registry }, 'RYUL99_TEST_MODEL'), { model: sessionModel })
+})
+
+test('resolveModel looks up the model the environment names', () => {
+  process.env.RYUL99_TEST_MODEL = 'openai/gpt'
+  assert.deepEqual(resolveModel({ model: sessionModel, modelRegistry: registry }, 'RYUL99_TEST_MODEL'), {
+    model: { provider: 'openai', id: 'gpt' },
+    configured: { spec: 'openai/gpt' },
+  })
+
+  process.env.RYUL99_TEST_MODEL = 'openai/missing'
+  assert.deepEqual(resolveModel({ model: sessionModel, modelRegistry: registry }, 'RYUL99_TEST_MODEL'), {
+    model: undefined,
+    configured: { spec: 'openai/missing' },
+  })
+})
+
+test('modelStatusLine names the model and where it came from', () => {
+  assert.equal(modelStatusLine('Side model', 'X_MODEL', { model: sessionModel }, 'low'), 'Side model: anthropic/session (session model) (effort: low)')
+  assert.equal(
+    modelStatusLine('Side model', 'X_MODEL', { model: { provider: 'openai', id: 'gpt' }, configured: { spec: 'openai/gpt' } }, 'low'),
+    'Side model: openai/gpt (X_MODEL) (effort: low)',
+  )
+})
+
+test('modelStatusLine explains an unavailable model', () => {
+  assert.equal(modelStatusLine('Side model', 'X_MODEL', { model: undefined, configured: { spec: 'openai/missing' } }, 'low'), 'Side model: unavailable (X_MODEL=openai/missing not found)')
+  assert.equal(modelStatusLine('Side model', 'X_MODEL', { model: undefined }, 'low'), 'Side model: unavailable')
 })

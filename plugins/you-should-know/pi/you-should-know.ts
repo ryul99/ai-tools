@@ -2,10 +2,14 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { wrapTextWithAnsi } from '@earendil-works/pi-tui'
 
 import { messageText } from '../shared/core/common.ts'
+import { addTokenUsage, emptyTokenUsage, formatTokenUsage } from '../shared/core/token-usage.ts'
+import type { TokenUsage } from '../shared/core/token-usage.ts'
 import { createButtonWidget } from '../shared/pi/button-widget.ts'
-import { envOverride, findModelBySpec } from '../shared/pi/models.ts'
+import { modelStatusLine, resolveModel } from '../shared/pi/models.ts'
+import { registerSubcommands } from '../shared/pi/subcommands.ts'
 
 const ID = 'you-should-know'
+const MODEL_ENV = 'YSN_PI_MODEL'
 const TIMEOUT_MS = 60_000
 const REVIEW_EVERY = 5
 const MAX_TOKENS = 400
@@ -14,19 +18,16 @@ const LINE_CHARS = 200
 const DETAIL_CHARS = 600
 const WIDGET_LINE_CHARS = 180
 
-interface Stats {
+interface Stats extends TokenUsage {
   checks: number
   shown: number
   none: number
   repeat: number
   failed: number
-  input: number
-  cacheRead: number
-  cacheWrite: number
 }
 
 function newStats(): Stats {
-  return { checks: 0, shown: 0, none: 0, repeat: 0, failed: 0, input: 0, cacheRead: 0, cacheWrite: 0 }
+  return { checks: 0, shown: 0, none: 0, repeat: 0, failed: 0, ...emptyTokenUsage() }
 }
 
 type Note = { line: string; detail?: string }
@@ -104,13 +105,6 @@ function parseNote(reply: string): Note | undefined {
   const rest = lines.slice(1).join(' ').replace(/^detail\s*:\s*/i, '')
   const detail = rest === '' ? undefined : truncate(oneLine(rest), DETAIL_CHARS)
   return { line, detail }
-}
-
-function sideModel(ctx: ExtensionContext) {
-  const override = envOverride('YSN_PI_MODEL')
-  if (!override) return { model: ctx.model, configured: undefined as { spec: string } | undefined }
-  const model = findModelBySpec(ctx.modelRegistry, override)
-  return { model, configured: { spec: override } as { spec: string } | undefined }
 }
 
 function quoteText(note: Note): string {
@@ -225,7 +219,7 @@ export default function (pi: ExtensionAPI) {
     try {
       const context = projectContext(ctx)
       if (context === '') return
-      const { model } = sideModel(ctx)
+      const { model } = resolveModel(ctx, MODEL_ENV)
       if (!model) {
         recordOutcome('failed')
         return
@@ -241,12 +235,7 @@ export default function (pi: ExtensionAPI) {
         recordOutcome('failed')
         return
       }
-      const usage = (response as { usage?: { input?: number, cacheRead?: number, cacheWrite?: number } }).usage
-      if (usage) {
-        stats.input += usage.input ?? 0
-        stats.cacheRead += usage.cacheRead ?? 0
-        stats.cacheWrite += usage.cacheWrite ?? 0
-      }
+      addTokenUsage(stats, (response as { usage?: Partial<TokenUsage> }).usage)
       const text = response.content.flatMap(block => (block.type === 'text' ? [block.text] : [])).join('\n')
       const firstLine = text.split(/\r?\n/).map(line => line.trim()).find(line => line !== '') ?? ''
       if (/^none\.?$/i.test(firstLine)) {
@@ -300,59 +289,41 @@ export default function (pi: ExtensionAPI) {
     request?.abort()
   })
 
-  pi.registerCommand(ID, {
+  registerSubcommands(pi, ID, {
     description: 'Turn the note on or off, or interact with it',
-    getArgumentCompletions: prefix => ['on', 'off', 'status', 'more', 'fill', 'dismiss'].filter(item => item.startsWith(prefix)).map(item => ({ value: item, label: item })),
-    handler: async (args, ctx) => {
-      const command = args.trim().split(/\s+/)[0] || 'status'
-      if (command === 'on') {
+    handlers: {
+      on: ctx => {
         enabled = true
         updateStatus(ctx)
         ctx.ui.notify('You should know: on', 'info')
-        return
-      }
-      if (command === 'off') {
+      },
+      off: ctx => {
         enabled = false
         hideNote(ctx)
         updateStatus(ctx)
         ctx.ui.notify('You should know: off', 'info')
-        return
-      }
-      if (command === 'status') {
-        const { model, configured } = sideModel(ctx)
-        const source = configured ? 'YSN_PI_MODEL' : 'session model'
-        const modelLine = model
-          ? `Side model: ${model.provider}/${model.id} (${source}) (effort: low)`
-          : configured
-            ? `Side model: unavailable (YSN_PI_MODEL=${configured.spec} not found)`
-            : 'Side model: unavailable'
+      },
+      status: ctx => {
         ctx.ui.notify([
           `You should know: ${enabled ? 'on' : 'off'}`,
-          modelLine,
+          modelStatusLine('Side model', MODEL_ENV, resolveModel(ctx, MODEL_ENV), 'low'),
           `Checks: ${stats.checks} (${stats.shown} shown, ${stats.none} none, ${stats.repeat} repeat, ${stats.failed} failed)`,
-          `Tokens: ${stats.input} input, ${stats.cacheRead} cache read, ${stats.cacheWrite} cache write`,
+          `Tokens: ${formatTokenUsage(stats)}`,
         ].join('\n'), 'info')
-        return
-      }
-      if (command === 'more') {
+      },
+      more: ctx => {
         if (!note || expanded) return
         expanded = true
         renderWidget(ctx)
-        return
-      }
-      if (command === 'fill') {
+      },
+      fill: ctx => {
         if (!note || !expanded) {
           ctx.ui.notify('Open the note first (click Open or run /you-should-know more).', 'info')
           return
         }
         fillNote(ctx)
-        return
-      }
-      if (command === 'dismiss') {
-        hideNote(ctx)
-        return
-      }
-      ctx.ui.notify('Usage: /you-should-know on|off|status|more|fill|dismiss', 'info')
+      },
+      dismiss: hideNote,
     },
   })
 }
