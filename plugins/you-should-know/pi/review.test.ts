@@ -157,12 +157,15 @@ test('an oversized latest span or an orphan tool result skips the review instead
   assert.equal(buildReview([conversation()[0], conversation()[3]], [], model, {}, {}), undefined)
 })
 
-test('notes must cite visible evidence; private thinking and invented quotes are rejected', () => {
-  const parsed = parseNote(reply, conversation())!
-  assert.equal(parsed.line, JSON.parse(reply).line)
-  assert.ok(parsed.evidence.every(item => /^[0-9a-f]{64}$/.test(item)))
-  assert.ok(!JSON.stringify(parsed).includes(evidenceText), 'store fingerprints, not copied evidence')
-  for (const evidence of [['This quote was never in the conversation.'], ['private reasoning should not be quoted'], ['short'], []]) {
+test('notes accept unmatched evidence as hashes while retaining format validation', () => {
+  for (const quote of [evidenceText, 'This quote was never in the conversation.']) {
+    const parsed = parseNote(JSON.stringify({ ...JSON.parse(reply), evidence: [quote] }), conversation())!
+    assert.equal(parsed.line, JSON.parse(reply).line)
+    assert.equal(parsed.evidence.length, 1)
+    assert.match(parsed.evidence[0], /^[0-9a-f]{64}$/)
+    assert.ok(!JSON.stringify(parsed).includes(quote), 'store fingerprints, not copied evidence')
+  }
+  for (const evidence of [['short'], []]) {
     assert.throws(() => parseNote(JSON.stringify({ ...JSON.parse(reply), evidence }), conversation()))
   }
   assert.throws(() => parseNote('not JSON', conversation()))
@@ -180,6 +183,16 @@ test('known topics stay suppressed even with new evidence; useful topics can ret
   assert.equal(isRepeat({ ...updated, evidence: previous.evidence }, [previous]), true)
   assert.equal(isRepeat({ ...updated, line: previous.line }, [previous]), true)
   assert.match(observerPrompt([{ ...previous, feedback: 'known' }], false), /already knows the topic/)
+})
+
+test('unmatched evidence supports deduplication without treating every same-topic note as a repeat', () => {
+  const parse = (quote: string) => parseNote(JSON.stringify({ ...JSON.parse(reply), evidence: [quote] }), conversation())!
+  const first = parse('An unmatched quote about the cache settings.')
+  const previous = record(first)
+  const repeated = { ...parse('An unmatched quote  about the cache settings.'), line: 'The same consequence in different words.' }
+  const changed = { ...parse('A different unmatched quote about the cache settings.'), line: repeated.line }
+  assert.equal(isRepeat(repeated, [previous]), true)
+  assert.equal(isRepeat(changed, [previous]), false)
 })
 
 test('review cadence is configurable and rejects invalid values', () => {

@@ -226,8 +226,8 @@ test('a context edit while checking prevents the outdated result from being disp
   assert.equal(harness.rendered(), '')
 })
 
-test('tool-call output and unsupported evidence are rejected without changing the main conversation', async t => {
-  let response = assistant({ content: [{ type: 'toolCall', name: 'write', id: 'unexpected', arguments: { path: '/should-not-exist' } }], stopReason: 'toolUse' })
+test('tool-call output is rejected without changing the main conversation', async t => {
+  const response = assistant({ content: [{ type: 'toolCall', name: 'write', id: 'unexpected', arguments: { path: '/should-not-exist' } }], stopReason: 'toolUse' })
   const harness = await setup(t, async () => response)
   await harness.turn()
   await harness.turn()
@@ -236,12 +236,16 @@ test('tool-call output and unsupported evidence are rejected without changing th
   await until(() => harness.requests.length === 1 && !harness.footer().includes('checking'))
   assert.equal(harness.rendered(), '')
   assert.deepEqual(harness.projection(), main)
-  response = assistant({ content: [{ type: 'text', text: JSON.stringify({ ...JSON.parse(reply), evidence: ['An invented source that does not exist.'] }) }] })
+  await harness.command('status')
+  assert.match(harness.notices.at(-1)!, /1 failed/)
+})
+
+test('notes with unmatched evidence are displayed and persisted', async t => {
+  const output = JSON.stringify({ ...JSON.parse(reply), evidence: ['An unmatched source about the cache settings.'] })
+  const harness = await setup(t, async () => assistant({ content: [{ type: 'text', text: output }] }))
   await harness.turn()
   await harness.turn()
   harness.advance(10_000)
-  await until(() => harness.requests.length === 2 && !harness.footer().includes('checking'))
-  assert.equal(harness.rendered(), '')
-  await harness.command('status')
-  assert.match(harness.notices.at(-1)!, /2 failed/)
+  await until(() => harness.rendered(120).includes(JSON.parse(reply).line))
+  await until(async () => (await harness.history.load())[0]?.line === JSON.parse(reply).line)
 })

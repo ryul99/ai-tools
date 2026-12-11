@@ -140,8 +140,8 @@ export function parseNote(reply: string, messages: readonly Message[]): Note | u
   for (const quote of value.evidence) {
     if (typeof quote !== 'string' || oneLine(quote).length < 12 || quote.length > 300) throw new Error('Invalid evidence')
     const source = messages.find(message => oneLine(sourceText(message)).includes(oneLine(quote)))
-    if (!source) throw new Error('Evidence not in context')
-    evidence.add(fingerprint({ role: source.role, text: sourceText(source) }))
+    // Unmatched quotes still need a stable deduplication key without storing their text.
+    evidence.add(fingerprint(source ? { role: source.role, text: sourceText(source) } : { quote: oneLine(quote) }))
   }
   return {
     topic: oneLine(value.topic as string),
