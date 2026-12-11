@@ -25,6 +25,11 @@ The ai-tools package lists `plugins/agent-intercom/pi/agent-intercom.ts` in
 automatically (an existing `pi mcp add` entry takes precedence and is left
 untouched), so no separate MCP registration step is needed.
 
+Use `/intercom` or `/intercom status` to see the current session registration,
+wake watcher state, and unread message count. When wake is unavailable, the
+command also shows the last setup error and confirms that unread messages still
+appear with the next prompt.
+
 ### Claude Code
 
 ```sh

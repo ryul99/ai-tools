@@ -145,6 +145,8 @@ export default function agentIntercom(pi: ExtensionAPI): void {
   let watcher: FSWatcher | undefined
   let wakeTimer: ReturnType<typeof setTimeout> | undefined
   let setupTimer: ReturnType<typeof setTimeout> | undefined
+  let watchedSession: SessionRecord | undefined
+  let lastWakeError: string | undefined
   let notify: ((message: string, type?: 'info' | 'warning' | 'error') => void) | undefined
   const seenIds = new Set<string>()
 
@@ -190,14 +192,27 @@ export default function agentIntercom(pi: ExtensionAPI): void {
         if (eventType !== 'rename') return
         scheduleWake()
       })
-      watcher.on('error', () => {})
+      watchedSession = session
+      lastWakeError = undefined
+      watcher.on('error', error => {
+        lastWakeError = error.message
+        try {
+          watcher?.close()
+        } catch {
+          // already closed
+        }
+        watcher = undefined
+        watchedSession = undefined
+      })
       return true
-    } catch {
+    } catch (error) {
+      lastWakeError = error instanceof Error ? error.message : String(error)
       return false
     }
   }
 
   const setupWatcher = (attempt: number) => {
+    setupTimer = undefined
     if (watcher) return
     const session = findOwnSession(intercomHome())
     if (session && startWatching(session)) return
@@ -205,6 +220,7 @@ export default function agentIntercom(pi: ExtensionAPI): void {
       setupTimer = setTimeout(() => setupWatcher(attempt + 1), RETRY_MS)
       return
     }
+    if (!session) lastWakeError = 'Could not identify this Pi session in the agent-intercom registry.'
     notify?.(
       session
         ? 'agent-intercom: failed to watch the inbox directory; new-message wake is disabled for this session. Prompt-time unread injection still works.'
@@ -212,6 +228,42 @@ export default function agentIntercom(pi: ExtensionAPI): void {
       'warning',
     )
   }
+
+  pi.registerCommand('intercom', {
+    description: 'Agent intercom: status',
+    getArgumentCompletions: prefix => ['status']
+      .filter(item => item.startsWith(prefix.toLowerCase()))
+      .map(item => ({ value: item, label: item })),
+    handler: async (args, ctx) => {
+      const command = args.trim().split(/\s+/)[0]?.toLowerCase() || 'status'
+      if (command !== 'status') {
+        ctx.ui.notify('Usage: /intercom status', 'warning')
+        return
+      }
+
+      const home = intercomHome()
+      const session = findOwnSession(home)
+      const unread = session ? readUnread(home, session.id).length : 0
+      const wake = watcher && watchedSession?.id === session?.id
+        ? 'active'
+        : setupTimer
+          ? 'connecting'
+          : 'unavailable'
+      const lines = [
+        'Agent intercom',
+        session
+          ? `Session: ${session.label} (${session.tool}, ${session.id})`
+          : 'Session: not registered',
+        `Wake: ${wake}`,
+        `Unread: ${unread}`,
+      ]
+      if (wake === 'unavailable') {
+        if (lastWakeError) lines.push(`Last error: ${lastWakeError}`)
+        lines.push('Fallback: unread messages are injected with the next prompt.')
+      }
+      ctx.ui.notify(lines.join('\n'), wake === 'unavailable' ? 'warning' : 'info')
+    },
+  })
 
   pi.on('session_start', (_event, ctx) => {
     notify = (message, type) => ctx.ui.notify(message, type)
@@ -230,6 +282,7 @@ export default function agentIntercom(pi: ExtensionAPI): void {
       // already closed
     }
     watcher = undefined
+    watchedSession = undefined
   })
 
   pi.on('before_agent_start', event => {
