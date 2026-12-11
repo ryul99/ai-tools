@@ -1,6 +1,6 @@
-import { clip, isRecord, projectKey, sessionSlug } from './common.ts'
-import { utcMinute } from './notes.ts'
-import type { Host } from './notes.ts'
+import { HANDOFF_DIR, clip, isRecord, projectKey, sessionSlug } from './common.ts'
+import { lineageIndex, utcMinute } from './notes.ts'
+import type { Host, LineageIndex, Store } from './notes.ts'
 import { TOOL_INPUT_CHARS, TOOL_RESULT_CHARS, renderEntries, renderEntry } from './transcript.ts'
 import type { Detail } from './transcript.ts'
 
@@ -545,6 +545,24 @@ function countInput(input: Record<string, unknown>, key: string): number | undef
   const value = input[key]
 
   return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined
+}
+
+export function historyNoteIndex(
+  store: Store,
+  folder: string,
+  sessionId: string,
+  name: HistoryToolName,
+  input: Record<string, unknown>,
+  slugFor: (sessionId: string) => string = sessionSlug,
+): Promise<LineageIndex> {
+  const session = textInput(input, 'session') ?? (
+    name !== 'history_read' && input.all_projects === true ? ALL_SESSIONS : sessionId
+  )
+
+  return lineageIndex(store, {
+    scope: session === ALL_SESSIONS && input.all_projects !== true ? folder : HANDOFF_DIR,
+    sessionSlugs: session === ALL_SESSIONS ? undefined : [sessionSlug(session), slugFor(session)],
+  })
 }
 
 export function runHistoryTool(

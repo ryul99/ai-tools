@@ -8,6 +8,7 @@ function fakeHost(on: Parameters<Parameters<typeof test>[1]>[1], version = '0.3.
   const notes = new Map<string, StoredNote>()
   const store = new Map<string, unknown>()
   const toasts: string[] = []
+  const calls: string[][] = []
   const home = '/home/test'
   const bundle = `${home}/.claude/okf-handoff`
 
@@ -32,7 +33,7 @@ function fakeHost(on: Parameters<Parameters<typeof test>[1]>[1], version = '0.3.
     if (e.path.startsWith(`${bundle}/`) && e.path.endsWith('.md')) {
       return { value: notes.has(e.path.slice(bundle.length + 1, -3)) }
     }
-    return { value: false }
+    return { value: [...notes.keys()].some(id => `${bundle}/${id}`.startsWith(`${e.path}/`)) }
   })
   on('process.run', ($, raw) => {
     const e = raw as unknown as ProcessInput
@@ -48,9 +49,13 @@ function fakeHost(on: Parameters<Parameters<typeof test>[1]>[1], version = '0.3.
     }
     const rawArgs = argv.slice(3)
     const args = rawArgs[0] === '--root' ? rawArgs.slice(2) : rawArgs
+    calls.push(args)
     const command = args[0]
     if (command === 'list') {
-      return { value: { exitCode: 0, stdout: JSON.stringify([...notes.keys()].map(id => ({ id }))), stderr: '' } }
+      const listed = [...notes].filter(([id, note]) =>
+        id.startsWith(`${args[1]}/`) && (note.metadata.tags as string[] | undefined)?.includes('autosave-handoff'),
+      ).map(([id]) => ({ id }))
+      return { value: { exitCode: 0, stdout: JSON.stringify(listed), stderr: '' } }
     }
     if (command === 'new') {
       const id = String(args[1])
@@ -110,11 +115,13 @@ function fakeHost(on: Parameters<Parameters<typeof test>[1]>[1], version = '0.3.
     return { value: { exitCode: 1, stdout: '', stderr: `unsupported okf: ${args.join(' ')}` } }
   })
 
-  return { notes, toasts }
+  return { notes, toasts, calls }
 }
 
 const READ_TOOL = 'mcp__okf-wiki-handoff-mod__handoff_read'
 const WRITE_TOOL = 'mcp__okf-wiki-handoff-mod__handoff_write'
+const EDIT_TOOL = 'mcp__okf-wiki-handoff-mod__handoff_edit'
+const SEARCH_TOOL = 'mcp__okf-wiki-handoff-mod__handoff_search'
 const NEW_CONTEXT_TOOL = 'mcp__okf-wiki-handoff-mod__new_context'
 
 describe('lineage lifecycle', () => {
@@ -203,6 +210,77 @@ describe('lineage lifecycle', () => {
       handoff: child?.slice('handoff/'.length),
     } as never)
     expect(parentReadsChild.result).toContain('child state')
+  })
+
+  test('read, write and edit do not scan unrelated notes', async ($, on) => {
+    const { notes, calls } = fakeHost(on)
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+    const own = [...notes.keys()][0]!
+    for (let index = 0; index < 500; index += 1) {
+      notes.set(`handoff/elsewhere/${index}`, { metadata: {}, body: 'unrelated', identity: String(index) })
+    }
+    calls.length = 0
+
+    await $.tool.call({ tool: WRITE_TOOL, body: 'First state' } as never)
+    await $.tool.call({ tool: EDIT_TOOL, edits: [{ old_text: 'First', new_text: 'Updated' }] } as never)
+    const result = await $.tool.call({ tool: READ_TOOL } as never)
+
+    expect(result.result).toContain('Updated state')
+    expect(notes.get(own)?.body.trim()).toBe('Updated state')
+    expect(calls.some(args => args[0] === 'list')).toBe(false)
+    expect(calls.every(args => args[2] === own)).toBe(true)
+  })
+
+  test('project search excludes other projects before reading metadata or bodies', async ($, on) => {
+    const { notes, calls } = fakeHost(on)
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+    const own = [...notes.keys()][0]!
+    const metadata = notes.get(own)!.metadata
+    notes.get(own)!.body = 'needle here'
+    notes.set('handoff/elsewhere/other', { metadata, body: 'needle elsewhere', identity: 'other' })
+    calls.length = 0
+
+    const result = await $.tool.call({ tool: SEARCH_TOOL, query: 'needle' } as never)
+
+    expect(result.result).toContain('needle here')
+    expect(result.result).not.toContain('needle elsewhere')
+    expect(calls.some(args => args.includes('handoff/elsewhere/other'))).toBe(false)
+    expect(calls.some(args => args[0] === 'list' && args[1] === 'handoff/-work')).toBe(true)
+  })
+
+  test('unreadable target metadata never allows a body read', async ($, on) => {
+    const { notes, calls } = fakeHost(on)
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+    notes.set('handoff/-work/broken', {
+      metadata: { tags: ['autosave-handoff'], handoff: { lineage: {} } }, body: 'private', identity: 'broken',
+    })
+    calls.length = 0
+
+    const result = await $.tool.call({ tool: READ_TOOL, handoff: '-work/broken' } as never)
+
+    expect(result.result).toContain('not readable')
+    expect(calls.some(args => args[0] === 'body' && args[2] === 'handoff/-work/broken')).toBe(false)
+  })
+
+  test('write and edit reject a note whose owner changed', async ($, on) => {
+    const { notes } = fakeHost(on)
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+    await $.tool.call({ tool: WRITE_TOOL, body: 'Original state' } as never)
+    const own = [...notes.values()][0]!
+    const lineage = (own.metadata.handoff as { lineage: Record<string, unknown> }).lineage
+    lineage.session_id = 'different-owner'
+    lineage.root_session_id = 'different-owner'
+
+    const write = await $.tool.call({ tool: WRITE_TOOL, body: 'Wrong state' } as never)
+    const edit = await $.tool.call({ tool: EDIT_TOOL, edits: [{ old_text: 'Original', new_text: 'Wrong' }] } as never)
+
+    expect(write.result).toContain('different handoff lineage')
+    expect(edit.result).toContain('different handoff lineage')
+    expect(own.body.trim()).toBe('Original state')
   })
 
   test('subagent new_context fails closed because the host compact API is not agent-scoped', async ($, on) => {

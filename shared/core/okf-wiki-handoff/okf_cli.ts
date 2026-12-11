@@ -7,6 +7,26 @@ export const OKF_SOURCE = `git+https://github.com/ryul99/okf-wiki.git@v${OKF_MIN
 const LOCATE_TIMEOUT_MS = 10_000
 const INSTALL_TIMEOUT_MS = 240_000
 
+export const OKF_CONCURRENCY = 8
+let active = 0
+const waiting: (() => void)[] = []
+
+// Share the budget across note operations, including overlapping tool calls.
+export async function withOkfSlot<T>(run: () => Promise<T>): Promise<T> {
+  if (active < OKF_CONCURRENCY) {
+    active += 1
+  } else {
+    await new Promise<void>(resolve => waiting.push(resolve))
+  }
+  try {
+    return await run()
+  } finally {
+    const next = waiting.shift()
+    if (next === undefined) active -= 1
+    else next()
+  }
+}
+
 export type Run = (argv: readonly string[], timeoutMs: number) => Promise<{ exitCode: number; stdout: string; stderr: string }>
 
 export type OkfCommand = { path: string; isOnPath: boolean }

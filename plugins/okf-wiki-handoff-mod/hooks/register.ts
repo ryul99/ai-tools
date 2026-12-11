@@ -19,9 +19,9 @@ import {
   parsePositive,
   projectKey,
 } from '../shared/core/okf-wiki-handoff/common.ts'
-import { canReadLineage, canWriteLineage, childLineage, rootLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
+import { canWriteLineage, childLineage, rootLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
 import type { HandoffLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
-import { HISTORY_TOOLS, claudeAgentTranscript, runHistoryTool } from '../shared/core/okf-wiki-handoff/history.ts'
+import { HISTORY_TOOLS, claudeAgentTranscript, historyNoteIndex, runHistoryTool } from '../shared/core/okf-wiki-handoff/history.ts'
 import type { HistoryToolName, Locator } from '../shared/core/okf-wiki-handoff/history.ts'
 import { latestUsage, parseItems } from '../shared/core/okf-wiki-handoff/transcript.ts'
 import {
@@ -30,11 +30,11 @@ import {
   editNote,
   ensureBundle,
   ensureNote,
-  lineageIndex,
   noteText,
   noteTitle,
   parseEdits,
   readNote,
+  readNoteMetadata,
   savedText,
   searchNotesText,
   writeNote,
@@ -377,12 +377,12 @@ async function accessState(
   $: EngineInterface,
   agentId: string | undefined,
   isCreating: boolean,
-): Promise<{ place: Place; owner: Owner; index: LineageIndex } | undefined> {
+): Promise<{ place: Place; owner: Owner } | undefined> {
   const place = await handoffPlace($, isCreating)
   if (place === undefined) return undefined
   const owner = await ensureOwner($, place, agentId)
 
-  return { place, owner, index: await lineageIndex(place.store) }
+  return { place, owner }
 }
 
 /**
@@ -685,12 +685,8 @@ async function readTool($: EngineInterface, input: Record<string, unknown>, agen
   }
   const named = namedConcept(input, state.owner)
   if (typeof named === 'string') return named
-  const target = state.index.byConcept.get(named.concept)
-  if (target === undefined || !canReadLineage(state.owner.lineage, target)) {
-    return 'That handoff note is not readable from this session.'
-  }
 
-  return noteText(state.place.store, named.concept)
+  return noteText(state.place.store, named.concept, state.owner.lineage)
 }
 
 async function saveTool(
@@ -711,8 +707,8 @@ async function saveTool(
     }
     throw new Error('the handoff bundle could not be created')
   }
-  const target = state.index.byConcept.get(state.owner.concept)
-  if (target === undefined || !canWriteLineage(state.owner.lineage, target)) {
+  const target = await readNoteMetadata(state.place.store, state.owner.concept).catch(() => undefined)
+  if (target === undefined || !canWriteLineage(state.owner.lineage, target.lineage)) {
     return 'This session does not own its handoff note.'
   }
   const title = typeof input.title === 'string' && input.title.trim() !== '' ? input.title.trim() : undefined
@@ -763,7 +759,7 @@ async function searchTool(
     query,
     Math.min(limit, MAX_SEARCH_RESULTS),
     input.all_projects === true,
-    state.index.readableConcepts(state.owner.lineage),
+    state.owner.lineage,
   )
 }
 
@@ -803,13 +799,14 @@ async function historyTool(
   if (state === undefined) {
     return 'No handoff note has been written on this machine yet.'
   }
-  const locator = await transcriptLocator($, state.index, state.owner.lineage)
+  const index = await historyNoteIndex(state.place.store, state.place.folder, await $.session.id(), name, input)
+  const locator = await transcriptLocator($, index, state.owner.lineage)
   const titleOf = async (sessionId: string, _key: string) => {
-    const entry = [...state.index.byConcept].find(([, candidate]) =>
+    const entry = [...index.byConcept].find(([, candidate]) =>
       candidate.transcript.kind === 'claude' &&
       candidate.transcript.session_id === sessionId &&
       candidate.transcript.agent_id === undefined &&
-      state.index.canReadTranscript(state.owner.lineage, sessionId),
+      index.canReadTranscript(state.owner.lineage, sessionId),
     )
 
     return entry === undefined ? '' : noteTitle(state.place.store, entry[0])

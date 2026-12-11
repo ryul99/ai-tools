@@ -9,11 +9,11 @@ import type { Message } from '@earendil-works/pi-ai'
 import { Type } from 'typebox'
 
 import { BUNDLE_NAME, DEFAULT_REMIND_TOKENS, errorText, HANDOFF_DIR, isRecord, MARKER, nameConcept, noteConcept, noteName, parsePositive, projectKey, SLUG_PATTERN } from '../shared/core/okf-wiki-handoff/common.ts'
-import { HISTORY_TOOLS, runHistoryTool } from '../shared/core/okf-wiki-handoff/history.ts'
+import { HISTORY_TOOLS, historyNoteIndex, runHistoryTool } from '../shared/core/okf-wiki-handoff/history.ts'
 import type { HistoryToolName, Locator } from '../shared/core/okf-wiki-handoff/history.ts'
 import { canWriteLineage, childLineage, rootLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
 import type { HandoffLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
-import { EDITS_PROPERTY, editNote, ensureNote, lineageIndex, MAX_SEARCH_RESULTS, NOTE_CONTENT, NOTE_UPKEEP, noteText, noteTitle, parseEdits, readNote, savedText, searchNotesText, writeNote } from '../shared/core/okf-wiki-handoff/notes.ts'
+import { EDITS_PROPERTY, editNote, ensureNote, lineageIndex, MAX_SEARCH_RESULTS, NOTE_CONTENT, NOTE_UPKEEP, noteText, noteTitle, parseEdits, readNote, readNoteMetadata, savedText, searchNotesText, writeNote } from '../shared/core/okf-wiki-handoff/notes.ts'
 import type { LineageIndex, Store } from '../shared/core/okf-wiki-handoff/notes.ts'
 import { locateOkf, OKF_MIN_VERSION, OKF_SOURCE } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
 import type { OkfCommand } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
@@ -32,8 +32,12 @@ function piProjectKey(cwd: string): string {
   return `${projectKey(cwd).slice(0, 96)}-${hash(cwd)}`
 }
 
+function piSessionSlug(id: string): string {
+  return SLUG_PATTERN.test(id) ? id : `session-${hash(id)}`
+}
+
 function conceptFor(key: string, id: string): string {
-  return noteConcept(`${HANDOFF_DIR}/${key}`, SLUG_PATTERN.test(id) ? id : `session-${hash(id)}`)
+  return noteConcept(`${HANDOFF_DIR}/${key}`, piSessionSlug(id))
 }
 
 function currentConcept(ctx: ExtensionContext): string {
@@ -191,19 +195,18 @@ export default function (pi: ExtensionAPI) {
       return currentLineage
     }
     const parentInfo = await parentSession(ctx)
-    const index = await lineageIndex(store)
     let expected: HandoffLineage
     if (parentInfo === undefined) {
       expected = rootLineage('pi', sessionId)
     } else {
       const candidates = parentInfo.cwd === undefined
-        ? [...index.byConcept.values()].filter(candidate =>
+        ? [...(await lineageIndex(store, { sessionSlugs: [piSessionSlug(parentInfo.id)] })).byConcept.values()].filter(candidate =>
             candidate.host === 'pi' &&
             candidate.session_id === parentInfo.id &&
             candidate.transcript.kind === 'pi' &&
             candidate.transcript.session_id === parentInfo.id,
           )
-        : [index.byConcept.get(conceptFor(piProjectKey(parentInfo.cwd), parentInfo.id))].filter(
+        : [(await readNoteMetadata(store, conceptFor(piProjectKey(parentInfo.cwd), parentInfo.id)).catch(() => undefined))?.lineage].filter(
             (candidate): candidate is HandoffLineage => candidate !== undefined,
           )
       const parent = candidates.length === 1 ? candidates[0] : undefined
@@ -223,12 +226,6 @@ export default function (pi: ExtensionAPI) {
     currentLineage = expected
 
     return expected
-  }
-
-  async function accessState(ctx: ExtensionContext): Promise<{ principal: HandoffLineage; index: LineageIndex }> {
-    const principal = await establishLineage(ctx)
-
-    return { principal, index: await lineageIndex(store) }
   }
 
   function noteUpdated(ctx: ExtensionContext) {
@@ -448,12 +445,9 @@ export default function (pi: ExtensionAPI) {
       if (!concept) {
         throw new Error('Pass a handoff note name as <project-key>/<slug>.')
       }
-      const { principal, index } = await accessState(ctx)
-      if (!index.readableConcepts(principal).has(concept)) {
-        throw new Error('That handoff note is not readable from this session.')
-      }
+      const principal = await establishLineage(ctx)
 
-      return toolText(await noteText(store, concept))
+      return toolText(await noteText(store, concept, principal))
     },
   })
 
@@ -479,13 +473,16 @@ export default function (pi: ExtensionAPI) {
     async execute(_id, params, _signal, _update, ctx) {
       requireOkf()
       const concept = currentConcept(ctx)
-      const { principal, index } = await accessState(ctx)
-      const target = index.byConcept.get(concept)
-      if (target === undefined || !canWriteLineage(principal, target)) {
-        throw new Error('This session does not own its handoff note.')
-      }
+      const principal = await establishLineage(ctx)
       const edits = parseEdits(params.edits)
-      const chars = await mutate(() => editNote(store, concept, edits))
+      const chars = await mutate(async () => {
+        const target = await readNoteMetadata(store, concept).catch(() => undefined)
+        if (target === undefined || !canWriteLineage(principal, target.lineage)) {
+          throw new Error('This session does not own its handoff note.')
+        }
+
+        return editNote(store, concept, edits)
+      })
       noteUpdated(ctx)
 
       return toolText(savedText(concept, { isEdit: true, chars }))
@@ -505,14 +502,14 @@ export default function (pi: ExtensionAPI) {
         throw new Error('Pass the text to find as query.')
       }
 
-      const { principal, index } = await accessState(ctx)
+      const principal = await establishLineage(ctx)
       return toolText(await searchNotesText(
         store,
         `${HANDOFF_DIR}/${piProjectKey(ctx.cwd)}`,
         query,
         limit ?? 20,
         all_projects,
-        index.readableConcepts(principal),
+        principal,
       ))
     },
   })
@@ -535,7 +532,8 @@ export default function (pi: ExtensionAPI) {
       parameters: Type.Unsafe<Record<string, unknown>>({ type: 'object', properties, required: spec.required, additionalProperties: false }),
       async execute(_id, params, signal, _update, ctx) {
         const input = name === 'history_search' ? { session: 'all', ...params } : params
-        const { principal, index } = await accessState(ctx)
+        const principal = await establishLineage(ctx)
+        const index = await historyNoteIndex(store, `${HANDOFF_DIR}/${piProjectKey(ctx.cwd)}`, ctx.sessionManager.getSessionId(), name, input, piSessionSlug)
 
         return toolText(await runHistoryTool(name, host, locatorFor(ctx, index, principal, signal), input, async (id, _key) => {
           if (!okf) return ''

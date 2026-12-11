@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 
-import { ensureOkf, locateOkf, OKF_SOURCE } from './okf_cli.ts'
+import { ensureOkf, locateOkf, OKF_CONCURRENCY, OKF_SOURCE, withOkfSlot } from './okf_cli.ts'
 import type { Run } from './okf_cli.ts'
 
 type Result = Awaited<ReturnType<Run>>
@@ -121,4 +122,30 @@ test('verifies the executable reported by Windows where', async () => {
     : env.run(argv, timeout)
 
   assert.deepEqual(await locateOkf(run), { path: 'C:\\Tools\\okf.exe', isOnPath: true })
+})
+
+test('overlapping batches share a concurrency budget and release slots after failures', async () => {
+  let active = 0
+  let peak = 0
+  const batch = (fails: boolean) => Promise.allSettled(Array.from({ length: OKF_CONCURRENCY * 2 }, (_, index) =>
+    withOkfSlot(async () => {
+      active += 1
+      peak = Math.max(peak, active)
+      try {
+        await setImmediate()
+        if (fails && index === 0) throw new Error('command failed')
+        return index
+      } finally {
+        active -= 1
+      }
+    }),
+  ))
+
+  const [first, second] = await Promise.all([batch(true), batch(false)])
+  assert.equal(peak, OKF_CONCURRENCY)
+  assert.equal(active, 0)
+  assert.equal(first.filter(result => result.status === 'rejected').length, 1)
+  assert.deepEqual(second, Array.from({ length: OKF_CONCURRENCY * 2 }, (_, value) => ({ status: 'fulfilled', value })))
+  await assert.rejects(withOkfSlot(() => { throw new Error('spawn failed') }), /spawn failed/)
+  assert.equal(await withOkfSlot(async () => 'next command'), 'next command')
 })

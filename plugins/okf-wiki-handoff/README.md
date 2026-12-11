@@ -44,9 +44,11 @@ rules through immutable `handoff.lineage` metadata:
 These restrictions apply to the plugin's tools, not unrestricted filesystem
 or shell access by the same OS user.
 
-Search filters by scope and access before applying display limits. Large
-note collections can increase memory use because CLI results are loaded in
-full.
+Pi and the mod avoid bundle-wide access scans for single-note tools.
+Search checks metadata within the requested scope, reads only allowed
+bodies, then ranks and limits the results. CLI concurrency is bounded
+across overlapping note operations in each runtime. There is no persistent
+index or permission cache; large searches still load results in memory.
 
 ## Configuration
 
