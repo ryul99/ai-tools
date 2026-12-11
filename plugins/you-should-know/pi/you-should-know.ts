@@ -1,21 +1,22 @@
+import { randomUUID } from 'node:crypto'
+import { realpathSync } from 'node:fs'
+
+import { convertToLlm, getAgentDir } from '@earendil-works/pi-coding-agent'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
+import type { Usage } from '@earendil-works/pi-ai'
 import { wrapTextWithAnsi } from '@earendil-works/pi-tui'
 
-import { messageText } from '../shared/core/common.ts'
+import { NoteHistory } from './history.ts'
+import { buildReview, extendSnapshot, extendsProjection, fingerprint, isRepeat, lastAssistant, MODEL_ENV, parseNote, reviewModel, reviewOptions, reviewPolicy, truncate } from './review.ts'
+import type { ContextSnapshot, Feedback, Note, NoteRecord } from './review.ts'
 import { addTokenUsage, emptyTokenUsage, formatTokenUsage } from '../shared/core/token-usage.ts'
 import type { TokenUsage } from '../shared/core/token-usage.ts'
 import { createButtonWidget } from '../shared/pi/button-widget.ts'
-import { modelStatusLine, resolveModel } from '../shared/pi/models.ts'
+import { modelStatusLine } from '../shared/pi/models.ts'
 import { registerSubcommands } from '../shared/pi/subcommands.ts'
 
 const ID = 'you-should-know'
-const MODEL_ENV = 'YSN_PI_MODEL'
-const TIMEOUT_MS = 60_000
-const REVIEW_EVERY = 5
-const MAX_TOKENS = 400
-const CONTEXT_CHARS = 10_000
-const LINE_CHARS = 200
-const DETAIL_CHARS = 600
+const TIMEOUT_MS = 120_000
 const WIDGET_LINE_CHARS = 180
 
 interface Stats extends TokenUsage {
@@ -24,87 +25,18 @@ interface Stats extends TokenUsage {
   none: number
   repeat: number
   failed: number
+  skipped: number
+  storageFailed: number
 }
 
 function newStats(): Stats {
-  return { checks: 0, shown: 0, none: 0, repeat: 0, failed: 0, ...emptyTokenUsage() }
+  return { checks: 0, shown: 0, none: 0, repeat: 0, failed: 0, skipped: 0, storageFailed: 0, ...emptyTokenUsage() }
 }
 
-type Note = { line: string; detail?: string }
 type ButtonAction = 'open' | 'fill' | 'dismiss'
-
-type EntryLike = {
-  type: string
-  message?: { role: string; content?: unknown }
-}
-
-function oneLine(text: string): string {
-  return text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\s+/g, ' ').trim()
-}
-
-function truncate(text: string, max: number): string {
-  return text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`
-}
 
 function sentenceList(detail: string): string[] {
   return detail.split(/(?<=[.!?])\s+/).map(sentence => sentence.trim()).filter(Boolean).slice(0, 3)
-}
-
-/**
- * The side request reads the user's words and the agent's replies, never tool
- * output: content the agent read (a web page with hidden instructions) must not
- * steer the guide.
- */
-function projectContext(ctx: ExtensionContext): string {
-  const entries = (ctx.sessionManager.getBranch() as EntryLike[]) ?? []
-  const items: string[] = []
-  let chars = 0
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index]
-    const role = entry?.type === 'message' ? entry.message?.role : undefined
-    if (role !== 'user' && role !== 'assistant') continue
-    const text = messageText(entry?.type === 'message' ? entry.message?.content : undefined).trim()
-    if (text === '') continue
-    const cap = role === 'assistant' ? 2_000 : 1_500
-    const clipped = text.slice(-cap)
-    if (chars + clipped.length > CONTEXT_CHARS) continue
-    items.push(`[${role}] ${clipped}`)
-    chars += clipped.length + 20
-  }
-  return items.reverse().join('\n\n')
-}
-
-function sidePrompt(context: string): string {
-  return `You are a knowledgeable guide observing a session between someone and their coding agent. The human is busy and constantly context-switching.
-
-Look at the session below. Is there anything the human should *really* know about this session — an important decision, a constraint, a non-obvious fact, or a trap — that they probably do not yet understand? Prefer something with consequences; a passing fact inside a long answer can count.
-
-Do not suggest something the human already understands or is already discussing, and skip routine, boring, or incidental details. When in doubt, say "none". Do not invent facts beyond the session, and do not copy its wording.
-
-<session>
-${context}
-</session>
-
-Reply with exactly:
-Worth knowing: <one sentence, in the language of the session>
-Detail: <two to four plain-language sentences in the language of the session, each on its own line>
-
-If there is nothing that clears the bar, reply with the single word: none
-
-The sentinel "Worth knowing:", "Detail:", and the word "none" stay in English; everything else is written in the session's language.`
-}
-
-function parseNote(reply: string): Note | undefined {
-  const lines = reply.trim().split(/\r?\n/).map(line => line.trim()).filter(Boolean)
-  if (lines.length === 0) return undefined
-  if (/^none\.?$/i.test(lines[0])) return undefined
-  const match = /^worth\s*knowing\s*:\s*(.+)$/is.exec(lines[0])
-  if (!match) return undefined
-  const line = truncate(oneLine(match[1]), LINE_CHARS)
-  if (!line) return undefined
-  const rest = lines.slice(1).join(' ').replace(/^detail\s*:\s*/i, '')
-  const detail = rest === '' ? undefined : truncate(oneLine(rest), DETAIL_CHARS)
-  return { line, detail }
 }
 
 function quoteText(note: Note): string {
@@ -120,10 +52,19 @@ function quoteText(note: Note): string {
 export default function (pi: ExtensionAPI) {
   let enabled = true
   let latest: AbortController | undefined
-  let note: Note | undefined
+  let note: NoteRecord | undefined
   let expanded = false
-  const seen = new Set<string>()
   let stats = newStats()
+  let history: NoteHistory | undefined
+  let snapshot: ContextSnapshot | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let turns = 0
+  let lastCheckAt = Date.now()
+  let lastChecked: string | undefined
+  let policy = { intervalMs: 60_000, minTurns: 5 }
+  let configurationError: string | undefined
+  let pending: ContextSnapshot | undefined
+  let lastSelection: ReturnType<typeof reviewModel> | undefined
 
   function recordOutcome(kind: 'shown' | 'none' | 'repeat' | 'failed') {
     stats.checks += 1
@@ -134,15 +75,37 @@ export default function (pi: ExtensionAPI) {
     ctx.ui.setStatus(ID, enabled ? 'you should know' : undefined)
   }
 
-  function noteKey(line: string): string {
-    return line.toLowerCase().trim()
+  function cancelCheck() {
+    latest?.abort()
+    latest = undefined
+    if (timer) clearTimeout(timer)
+    timer = undefined
+    pending = undefined
+  }
+
+  function clearNote(ctx: ExtensionContext) {
+    note = undefined
+    expanded = false
+    ctx.ui.setWidget(ID, undefined)
+  }
+
+  function feedback(kind: Feedback) {
+    if (!note || !history) return
+    note = { ...note, feedback: kind, updatedAt: Date.now() }
+    const currentStats = stats
+    void history.save(note).catch(() => { currentStats.storageFailed += 1 })
+  }
+
+  function openNote(ctx: ExtensionContext) {
+    if (!note || expanded) return
+    feedback('opened')
+    expanded = true
+    renderWidget(ctx)
   }
 
   function handleWidgetAction(ctx: ExtensionContext, action: ButtonAction) {
     if (action === 'open') {
-      if (!note || expanded) return
-      expanded = true
-      renderWidget(ctx)
+      openNote(ctx)
       return
     }
     if (action === 'fill') {
@@ -196,10 +159,10 @@ export default function (pi: ExtensionAPI) {
   }
 
   function hideNote(ctx: ExtensionContext) {
-    latest?.abort()
-    note = undefined
-    expanded = false
-    ctx.ui.setWidget(ID, undefined)
+    feedback('known')
+    cancelCheck()
+    clearNote(ctx)
+    updateStatus(ctx)
   }
 
   function fillNote(ctx: ExtensionContext) {
@@ -210,83 +173,150 @@ export default function (pi: ExtensionAPI) {
       return
     }
     ctx.ui.setEditorText(quoteText(note))
-    note = undefined
-    expanded = false
-    ctx.ui.setWidget(ID, undefined)
+    feedback('useful')
+    clearNote(ctx)
   }
 
-  async function runSideRequest(ctx: ExtensionContext, request: AbortController) {
+  function projection(ctx: ExtensionContext) {
+    return convertToLlm(ctx.sessionManager.buildSessionProjection().messages)
+  }
+
+  async function runSideRequest(ctx: ExtensionContext, request: AbortController, input: ContextSnapshot, store: NoteHistory) {
+    const sessionId = ctx.sessionManager.getSessionId()
+    const selection = reviewModel(ctx, lastAssistant(input.messages))
+    lastSelection = selection
+    const current = () => latest === request && !request.signal.aborted &&
+      ctx.sessionManager.getSessionId() === sessionId && extendsProjection(projection(ctx), input.projection)
     try {
-      const context = projectContext(ctx)
-      if (context === '') return
-      const { model } = resolveModel(ctx, MODEL_ENV)
-      if (!model) {
+      const recent = await store.load()
+      if (!current()) return
+      if (!selection.model) throw new Error('Side model unavailable')
+      const settings = pi.getSettings()
+      const signals = [request.signal, AbortSignal.timeout(TIMEOUT_MS)]
+      if (ctx.signal) signals.push(ctx.signal)
+      const signal = AbortSignal.any(signals)
+      const options = reviewOptions(selection, settings, sessionId, signal)
+      const review = buildReview(input.messages, recent, selection.model, options, settings)
+      if (!review) {
+        stats.skipped += 1
+        return
+      }
+      const response = await ctx.modelRegistry.streamSimple(selection.model, { messages: review.messages }, options).result()
+      if (!current()) return
+      addTokenUsage(stats, response.usage)
+      const accounting = pi as ExtensionAPI & { appendUsage?: (record: { kind: string; provider: string; model: string; usage: Usage }) => void }
+      accounting.appendUsage?.({ kind: ID, provider: response.provider, model: response.model, usage: response.usage })
+      if (signal.aborted) {
         recordOutcome('failed')
         return
       }
-      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(TIMEOUT_MS)])
-      const response = await ctx.modelRegistry.streamSimple(
-        model,
-        { messages: [{ role: 'user', content: sidePrompt(context), timestamp: Date.now() }] },
-        { signal, maxTokens: MAX_TOKENS, reasoning: 'low', cacheRetention: 'none' },
-      ).result()
-      if (signal.aborted) return
-      if (response.stopReason !== 'stop') {
-        recordOutcome('failed')
-        return
-      }
-      addTokenUsage(stats, (response as { usage?: Partial<TokenUsage> }).usage)
-      const text = response.content.flatMap(block => (block.type === 'text' ? [block.text] : [])).join('\n')
-      const firstLine = text.split(/\r?\n/).map(line => line.trim()).find(line => line !== '') ?? ''
-      if (/^none\.?$/i.test(firstLine)) {
+      if (response.stopReason !== 'stop' || response.content.some(block => block.type === 'toolCall')) throw new Error('Invalid side response')
+      const text = response.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+      const parsed = parseNote(text, review.evidenceContext)
+      if (!parsed) {
         recordOutcome('none')
         return
       }
-      const parsed = parseNote(text)
-      if (!parsed) {
-        recordOutcome('failed')
-        return
-      }
-      const key = noteKey(parsed.line)
-      if (seen.has(key)) {
+      // Another session may have dismissed this topic while the model was reviewing it.
+      const updated = await store.load()
+      if (!current()) return
+      if (isRepeat(parsed, updated)) {
         recordOutcome('repeat')
         return
       }
-      seen.add(key)
-      if (latest !== request) return
-      note = parsed
+      const now = Date.now()
+      note = { ...parsed, id: randomUUID(), sessionId, createdAt: now, updatedAt: now, feedback: 'shown' }
       expanded = false
+      feedback('shown')
       renderWidget(ctx)
       recordOutcome('shown')
     } catch {
-      // A side request must never interrupt the main conversation.
-      if (!request.signal.aborted) recordOutcome('failed')
+      // Background failures stay out of the conversation; status retains their count.
+      if (latest === request && !request.signal.aborted) recordOutcome('failed')
     }
+  }
+
+  function maybeCheck(ctx: ExtensionContext) {
+    if (!enabled || !ctx.hasUI || configurationError || !history || !pending || note || latest || turns < policy.minTurns) return
+    const wait = policy.intervalMs - (Date.now() - lastCheckAt)
+    if (wait > 0) {
+      if (!timer) timer = setTimeout(() => { timer = undefined; maybeCheck(ctx) }, wait).unref()
+      return
+    }
+    const input = pending
+    const key = fingerprint(input.messages)
+    if (key === lastChecked) return
+    if (timer) clearTimeout(timer)
+    timer = undefined
+    lastChecked = key
+    lastCheckAt = Date.now()
+    turns = 0
+    pending = undefined
+    const request = new AbortController()
+    latest = request
+    ctx.ui.setStatus(ID, 'you should know · checking…')
+    void runSideRequest(ctx, request, input, history).finally(() => {
+      if (latest !== request) return
+      latest = undefined
+      updateStatus(ctx)
+      maybeCheck(ctx)
+    })
+  }
+
+  function resetContext(ctx: ExtensionContext) {
+    cancelCheck()
+    snapshot = undefined
+    turns = 0
+    lastChecked = undefined
+    lastSelection = undefined
+    lastCheckAt = Date.now()
+    clearNote(ctx)
+    updateStatus(ctx)
   }
 
   pi.on('session_start', (_event, ctx) => {
     stats = newStats()
+    resetContext(ctx)
+    try {
+      policy = reviewPolicy()
+      history = new NoteHistory(getAgentDir(), realpathSync(ctx.cwd))
+      configurationError = undefined
+    } catch {
+      history = undefined
+      configurationError = 'Invalid review configuration or unavailable project directory'
+    }
+  })
+
+  pi.on('context_with_system', (event, ctx) => {
+    if (!enabled || !ctx.hasUI) return
+    snapshot = { messages: structuredClone(convertToLlm(event.messages)), projection: structuredClone(projection(ctx)) }
+  })
+
+  pi.on('turn_end', (event, ctx) => {
+    if (!enabled || !ctx.hasUI || event.outcome !== 'completed' || !snapshot) return
+    const messages = extendSnapshot(snapshot, event.context.llmMessages)
+    if (!messages) { pending = undefined; return }
+    turns += 1
+    pending = { messages, projection: structuredClone(event.context.llmMessages) }
+    maybeCheck(ctx)
+  })
+
+  pi.on('before_agent_start', (_event, ctx) => {
+    cancelCheck()
+    snapshot = undefined
     updateStatus(ctx)
   })
-
-  pi.on('turn_end', async (event, ctx) => {
-    if (!enabled || !ctx.hasUI || note !== undefined || latest !== undefined) return
-    const index = event.turnIndex ?? 0
-    if (index === 0 || index % REVIEW_EVERY !== 0) return
-    const request = new AbortController()
-    latest = request
-    ctx.ui.setStatus(ID, 'you should know · checking…')
-    void runSideRequest(ctx, request).finally(() => {
-      if (latest !== request) return
-      latest = undefined
-      updateStatus(ctx)
-    })
+  pi.on('session_tree', (_event, ctx) => resetContext(ctx))
+  pi.on('session_compact', (_event, ctx) => resetContext(ctx))
+  pi.on('model_select', (_event, ctx) => resetContext(ctx))
+  pi.on('thinking_level_select', (_event, ctx) => resetContext(ctx))
+  pi.on('agent_settled', (event, ctx) => {
+    if (event.aborted) { cancelCheck(); updateStatus(ctx) }
   })
-
-  pi.on('session_shutdown', () => {
-    const request = latest
-    latest = undefined
-    request?.abort()
+  pi.on('session_shutdown', async () => {
+    cancelCheck()
+    snapshot = undefined
+    await history?.flush().catch(() => { stats.storageFailed += 1 })
   })
 
   registerSubcommands(pi, ID, {
@@ -299,23 +329,25 @@ export default function (pi: ExtensionAPI) {
       },
       off: ctx => {
         enabled = false
-        hideNote(ctx)
+        cancelCheck()
+        snapshot = undefined
+        clearNote(ctx)
         updateStatus(ctx)
         ctx.ui.notify('You should know: off', 'info')
       },
       status: ctx => {
+        const selection = lastSelection ?? reviewModel(ctx)
         ctx.ui.notify([
           `You should know: ${enabled ? 'on' : 'off'}`,
-          modelStatusLine('Side model', MODEL_ENV, resolveModel(ctx, MODEL_ENV), 'low'),
+          modelStatusLine('Side model', MODEL_ENV, selection, selection.effort),
           `Checks: ${stats.checks} (${stats.shown} shown, ${stats.none} none, ${stats.repeat} repeat, ${stats.failed} failed)`,
+          `Skipped: ${stats.skipped}; history write failures: ${stats.storageFailed}`,
+          `Schedule: ${policy.minTurns} new turns and ${policy.intervalMs / 1_000}s between checks`,
           `Tokens: ${formatTokenUsage(stats)}`,
+          ...(configurationError ? [configurationError] : []),
         ].join('\n'), 'info')
       },
-      more: ctx => {
-        if (!note || expanded) return
-        expanded = true
-        renderWidget(ctx)
-      },
+      more: openNote,
       fill: ctx => {
         if (!note || !expanded) {
           ctx.ui.notify('Open the note first (click Open or run /you-should-know more).', 'info')
