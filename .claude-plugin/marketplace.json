@@ -25,12 +25,12 @@
     {
       "name": "okf-wiki-handoff",
       "source": "./plugins/okf-wiki-handoff",
-      "description": "Keep a per-session OKF handoff note across compaction, with search over past notes and original transcripts"
+      "description": "Keep OKF handoff notes across compaction, with lineage-scoped Pi child sessions and access-controlled Pi note and transcript search"
     },
     {
       "name": "okf-wiki-handoff-mod",
       "source": "./plugins/okf-wiki-handoff-mod",
-      "description": "Experimental Claude Code mod with Codex-style context management: a handoff note, reminders before compaction, and fresh context windows that hold only the note"
+      "description": "Experimental Claude Code mod with lineage-scoped notes, note-based main and subagent compaction, and main-session fresh contexts"
     },
     {
       "name": "agent-intercom",

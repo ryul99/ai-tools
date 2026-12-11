@@ -1,7 +1,7 @@
 {
   "name": "okf-wiki-handoff",
-  "version": "0.12.0",
-  "description": "Keeps a per-session OKF handoff note across compaction, gives long-running subagents their own, and adds search over past notes and original transcripts.",
+  "version": "0.13.0",
+  "description": "Keeps OKF handoff notes across compaction and gives Pi child sessions lineage-scoped notes with access-controlled note and transcript search.",
   "author": {
     "name": "ryul99",
     "url": "https://github.com/ryul99"

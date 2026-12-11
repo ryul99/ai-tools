@@ -44,26 +44,16 @@ export const CONTINUE_PROMPT = `${MARKER} The context was reset to your handoff 
 export function guidanceSection(options: { note: string }): string {
   return `# Context management
 
-This session keeps a handoff note, \`${options.note}\`. When the context is reset or compacted, the conversation is replaced by this note, while the original messages stay in the session's transcript. A subagent leaves this note alone and is given one of its own once its work runs long.
+This session keeps a handoff note, \`${options.note}\`. When the context is reset or compacted, the conversation is replaced by this note, while the original messages stay in the session's transcript. Each subagent keeps a separate note and follows the same note-based automatic compaction lifecycle.
 
 - Keep the note current as you work, in the language of the conversation. ${NOTE_UPKEEP} ${NOTE_STEWARDSHIP}
 - ${NOTE_CONTENT}
-- Plan long steps against \`${toolId(TOOL.remaining)}\`. When little context remains, or at a natural checkpoint late in the window, bring the note up to date and call \`${toolId(TOOL.newContext)}\`, so that the window changes at a point you chose.`
+- Plan long steps against \`${toolId(TOOL.remaining)}\`. In the main session, when little context remains or at a natural checkpoint late in the window, bring the note up to date and call \`${toolId(TOOL.newContext)}\`, so that the window changes at a point you chose. Claude Code cannot proactively target a subagent conversation, so a subagent keeps its own note current for automatic compaction.`
 }
 
-/** Given to a subagent once its work runs long, never at its start, so a short subagent is left as it is. */
-export function agentGuidance(options: { note: string; sessionNote: string; agentId: string }): string {
-  return `${MARKER} Your work as a subagent has run long, so you now keep a handoff note of your own, \`${options.note}\`. When your context fills up, compaction leaves only a summary and you are told the note is there to read.
-
-Keep it current with \`${toolId(TOOL.write)}\` and \`${toolId(TOOL.edit)}\`, which change your own note. ${NOTE_UPKEEP} ${NOTE_CONTENT} Here the person is the agent that started you, and your final answer still goes to it. \`${toolId(TOOL.read)}\` with handoff "${options.sessionNote}" reads the main agent's note, and \`${toolId(TOOL.historyRead)}\` with agent "${options.agentId}" your own original messages.`
-}
-
-/**
- * What a subagent is told after Claude Code compacted it: that its note is
- * there to read, not the note itself, which would repeat much of the summary.
- */
-export function agentCompactedNotice(options: { note: string; modified: string; agentId: string }): string {
-  return `${MARKER} Your context was just compacted. You keep a handoff note, \`${options.note}\`, last updated ${options.modified}. Read it with \`${toolId(TOOL.read)}\` before you continue, when the summary leaves out something you need; \`${toolId(TOOL.historyRead)}\` with agent "${options.agentId}" reads your original messages.`
+/** Given to a subagent once its work runs long, after its note was already created at first use. */
+export function agentGuidance(options: { note: string; agentId: string }): string {
+  return `${MARKER} Your work as a subagent has run long. Keep your own handoff note, \`${options.note}\`, current with \`${toolId(TOOL.write)}\` and \`${toolId(TOOL.edit)}\`. ${NOTE_UPKEEP} ${NOTE_CONTENT} Here the person is the agent that started you, and your final answer still goes to it. You can read your own original messages with \`${toolId(TOOL.historyRead)}\` and agent "${options.agentId}". Automatic compaction replaces your conversation with this note; Claude Code cannot proactively target a subagent conversation with \`${toolId(TOOL.newContext)}\`.`
 }
 
 export function plannerPrompt(options: {
@@ -244,5 +234,5 @@ export function agentRemainingText(tokens: number | undefined): string {
       ? "Your context's fill as a subagent is unknown until your next response."
       : `About ${tokens.toLocaleString('en-US')} tokens are in use in your context as a subagent.`
 
-  return `${fill} A subagent cannot start a fresh context window: when its context fills up, Claude Code compacts it as usual, so keep your handoff note current.`
+  return `${fill} Claude Code does not expose the subagent's exact compaction threshold here and cannot proactively target a subagent conversation with ${toolId(TOOL.newContext)}. Keep the note current for automatic compaction.`
 }

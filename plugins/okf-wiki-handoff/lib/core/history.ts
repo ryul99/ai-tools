@@ -28,9 +28,10 @@ export type Locator = {
   root: string
   key: string
   sessionId: string
+  canRead?: (sessionId: string, agentId?: string) => boolean
 } & (
   { kind: 'claude' | 'codex' } |
-  { kind: 'pi'; listSessions: (scope: Scope) => Promise<Omit<Session, 'agents'>[]> }
+  { kind: 'pi'; listSessions: (scope: Scope) => Promise<Omit<Session, 'agents' | 'mainReadable'>[]> }
 )
 
 type Agent = { id: string; path: string; label: string }
@@ -39,6 +40,7 @@ type Session = {
   path: string
   mtimeMs: number
   agents: Agent[]
+  mainReadable: boolean
   key: string
   /** How the project is shown: Codex's working directory, or Claude Code's folder name. */
   project: string
@@ -116,6 +118,7 @@ async function claudeFolderSessions(host: Host, folder: string): Promise<Session
       path: `${folder}/${entry.name}`,
       mtimeMs: entry.mtimeMs,
       agents: await claudeAgents(host, `${folder}/${id}/subagents`),
+      mainReadable: true,
       key,
       project: key,
     })
@@ -182,6 +185,7 @@ async function codexSessions(host: Host, locator: Locator, scope: Scope): Promis
         path: file.path,
         mtimeMs: file.mtimeMs,
         agents: [],
+        mainReadable: true,
         key,
         project: meta.cwd,
         parent: meta.parent,
@@ -204,17 +208,23 @@ async function codexSessions(host: Host, locator: Locator, scope: Scope): Promis
 }
 
 async function sessionsIn(host: Host, locator: Locator, scope: Scope): Promise<Session[]> {
+  let sessions: Session[]
   if (locator.kind === 'pi') {
-    return (await locator.listSessions(scope))
-      .sort((left, right) => right.mtimeMs - left.mtimeMs)
-      .map(session => ({ ...session, agents: [] }))
+    sessions = (await locator.listSessions(scope)).map(session => ({ ...session, agents: [], mainReadable: true }))
+  } else {
+    if (!(await host.exists(locator.root))) {
+      return []
+    }
+    sessions = locator.kind === 'claude' ? await claudeSessions(host, locator, scope) : await codexSessions(host, locator, scope)
   }
-  if (!(await host.exists(locator.root))) {
-    return []
-  }
-  const sessions = locator.kind === 'claude' ? await claudeSessions(host, locator, scope) : await codexSessions(host, locator, scope)
+  const accessible = sessions.flatMap(session => {
+    const mainReadable = locator.canRead?.(session.id) ?? true
+    const agents = session.agents.filter(agent => locator.canRead?.(session.id, agent.id) ?? true)
 
-  return sessions.sort((left, right) => right.mtimeMs - left.mtimeMs)
+    return mainReadable || agents.length > 0 ? [{ ...session, mainReadable, agents }] : []
+  })
+
+  return accessible.sort((left, right) => right.mtimeMs - left.mtimeMs)
 }
 
 /**
@@ -288,8 +298,8 @@ export async function historyListText(
     if (session === undefined) {
       return unknownSession(named)
     }
-    const total = await host.lineCount(session.path)
-    const starts = await windowStarts(host, locator.kind, session.path)
+    const total = session.mainReadable ? await host.lineCount(session.path) : 0
+    const starts = session.mainReadable ? await windowStarts(host, locator.kind, session.path) : []
     const windows = starts.map((start, index) => `- #${index + 1}: L${start}-L${(starts[index + 1] ?? total + 1) - 1}`)
     const agents: string[] = []
     for (const agent of session.agents) {
@@ -297,11 +307,12 @@ export async function historyListText(
     }
 
     const project = session.key === locator.key ? '' : `, project ${session.project}`
+    const location = session.mainReadable ? `, ${session.path}` : ''
 
-    return `${LIST_HEADER}: \`${session.id}\`${mine(session)}${project}, ${session.path}
+    return `${LIST_HEADER}: \`${session.id}\`${mine(session)}${project}${location}
 
 Context windows:
-${windows.join('\n')}
+${session.mainReadable ? windows.join('\n') : '(not readable from this session)'}
 
 Subagents:
 ${agents.length === 0 ? '(none)' : agents.join('\n')}
@@ -316,10 +327,10 @@ Pass "session" as "${ALL_SESSIONS}" to list every session of this project.`
   const shown = sessions.slice(0, options.limit)
   const parts: string[] = []
   for (const session of shown) {
-    const lines = (await host.lineCount(session.path)).toLocaleString('en-US')
-    const windows = (await windowStarts(host, locator.kind, session.path)).length
-    const title = await options.titleOf(session.id, session.key)
-    const prompt = firstPrompt(await host.readLines(session.path, 1, PREVIEW_LINES))
+    const lines = session.mainReadable ? (await host.lineCount(session.path)).toLocaleString('en-US') : '0 readable main-transcript'
+    const windows = session.mainReadable ? (await windowStarts(host, locator.kind, session.path)).length : 0
+    const title = session.mainReadable ? await options.titleOf(session.id, session.key) : ''
+    const prompt = session.mainReadable ? firstPrompt(await host.readLines(session.path, 1, PREVIEW_LINES)) : undefined
     parts.push(
       [
         `- \`${session.id}\`${mine(session)}: updated ${utcMinute(session.mtimeMs)}, ${lines} lines, ${windows} windows, ${session.agents.length} subagents`,
@@ -365,7 +376,10 @@ export async function historySearchText(
   const results: string[] = []
   let isMore = false
   search: for (const session of targets) {
-    const files = [{ path: session.path, agent: undefined as string | undefined }, ...session.agents.map(agent => ({ path: agent.path, agent: agent.id }))]
+    const files = [
+      ...(session.mainReadable ? [{ path: session.path, agent: undefined as string | undefined }] : []),
+      ...session.agents.map(agent => ({ path: agent.path, agent: agent.id })),
+    ]
     for (const file of files) {
       let starts: number[] | undefined
       for (const hit of await host.grep(file.path, needle, MATCHES_PER_FILE)) {
@@ -417,6 +431,9 @@ export async function historyReadText(
   }
   let path = session.path
   let label = `\`${session.id}\``
+  if (options.agent === undefined && !session.mainReadable) {
+    return `The main transcript of session \`${session.id}\` is not readable from this session. Choose one of its listed subagents.`
+  }
   if (options.agent !== undefined) {
     const agent = session.agents.find(candidate => candidate.id === options.agent)
     if (agent === undefined) {

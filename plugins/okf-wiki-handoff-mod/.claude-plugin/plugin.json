@@ -1,7 +1,7 @@
 {
   "name": "okf-wiki-handoff-mod",
-  "version": "0.12.1",
-  "description": "Claude Code mod with Codex-style context management: a handoff note kept while working, reminders before compaction, fresh context windows that hold only the note, notes for long-running subagents, and searchable transcripts",
+  "version": "0.13.0",
+  "description": "Claude Code mod with lineage-scoped notes, note-replacement compaction for main and subagent conversations, main-session fresh contexts, and access-controlled transcript search",
   "author": {
     "name": "ryul99",
     "url": "https://github.com/ryul99"

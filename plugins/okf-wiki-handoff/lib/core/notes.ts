@@ -1,4 +1,6 @@
-import { HANDOFF_DIR, HANDOFF_TAG, HANDOFF_TYPE, isRecord, noteName } from './common.ts'
+import { HANDOFF_DIR, HANDOFF_TAG, HANDOFF_TYPE, clip, isRecord, noteName } from './common.ts'
+import { canReadLineage, LINEAGE_META_KEY, parseLineage, sameLineage } from './lineage.ts'
+import type { HandoffLineage } from './lineage.ts'
 
 export type DirEntry = { name: string; kind: 'file' | 'dir' | 'other'; mtimeMs: number }
 
@@ -42,6 +44,8 @@ export const NOTE_STEWARDSHIP =
 const SEARCH_CANDIDATES = 500
 export const MAX_SEARCH_RESULTS = 50
 const MAX_LINES_PER_NOTE = 3
+const MAX_MATCHES_PER_NOTE = 200
+const SEARCH_EXCERPT_CHARS = 500
 // The heading already shows the title, and the other fields hold nearly the same text in every handoff note,
 // so a line for them would only take the place of a body line.
 const UNINFORMATIVE_FIELDS = new Set(['id', 'type', 'title', 'tags', 'description'])
@@ -58,6 +62,29 @@ export async function ensureBundle(store: Store): Promise<void> {
   if (!(await store.host.exists(`${store.root}/index.md`))) {
     await okf(store, ['init'])
   }
+}
+
+export async function readLineage(store: Store, concept: string): Promise<HandoffLineage | undefined> {
+  const metadata = await okf(store, ['meta', 'get', concept])
+  if (!isRecord(metadata)) {
+    throw new Error(`okf meta get ${concept} returned no metadata`)
+  }
+  const handoff = metadata.handoff
+  if (handoff === undefined) {
+    return undefined
+  }
+  if (!isRecord(handoff)) {
+    throw new Error(`${noteName(concept)} has invalid ${LINEAGE_META_KEY} metadata.`)
+  }
+  if (handoff.lineage === undefined) {
+    return undefined
+  }
+  const lineage = parseLineage(handoff.lineage)
+  if (lineage === undefined) {
+    throw new Error(`${noteName(concept)} has invalid ${LINEAGE_META_KEY} metadata.`)
+  }
+
+  return lineage
 }
 
 export async function readNote(
@@ -81,26 +108,59 @@ export async function noteTitle(store: Store, concept: string): Promise<string> 
   return typeof title === 'string' ? title : ''
 }
 
+async function createNote(store: Store, concept: string, title?: string): Promise<void> {
+  await ensureBundle(store)
+  await okf(store, [
+    'new',
+    concept,
+    '--type',
+    HANDOFF_TYPE,
+    '--title',
+    title ?? `Handoff ${new Date().toISOString().slice(0, 10)}`,
+    '--tag',
+    HANDOFF_TAG,
+    '--generated-by',
+    store.generatedBy,
+  ])
+}
+
+export async function ensureLineage(store: Store, concept: string, expected: HandoffLineage): Promise<void> {
+  const current = await readLineage(store, concept)
+  if (current !== undefined) {
+    if (!sameLineage(current, expected)) {
+      throw new Error(`${noteName(concept)} belongs to a different handoff lineage.`)
+    }
+    return
+  }
+  await okf(store, ['meta', 'set', concept, LINEAGE_META_KEY, JSON.stringify(expected), '--type', 'json'])
+  const saved = await readLineage(store, concept)
+  if (saved === undefined || !sameLineage(saved, expected)) {
+    throw new Error(`Could not establish the handoff lineage for ${noteName(concept)}.`)
+  }
+}
+
+export async function ensureNote(
+  store: Store,
+  concept: string,
+  options: { title?: string; lineage: HandoffLineage },
+): Promise<void> {
+  if (!(await store.host.exists(notePath(store, concept)))) {
+    await createNote(store, concept, options.title)
+  }
+  await ensureLineage(store, concept, options.lineage)
+}
+
 export async function writeNote(
   store: Store,
   concept: string,
-  options: { title?: string; body: string },
+  options: { title?: string; body: string; lineage?: HandoffLineage },
 ): Promise<number> {
-  if (!(await store.host.exists(notePath(store, concept)))) {
-    await ensureBundle(store)
-    await okf(store, [
-      'new',
-      concept,
-      '--type',
-      HANDOFF_TYPE,
-      '--title',
-      options.title ?? `Handoff ${new Date().toISOString().slice(0, 10)}`,
-      '--tag',
-      HANDOFF_TAG,
-      '--generated-by',
-      store.generatedBy,
-    ])
-  } else if (options.title !== undefined) {
+  if (options.lineage !== undefined) {
+    await ensureNote(store, concept, { title: options.title, lineage: options.lineage })
+  } else if (!(await store.host.exists(notePath(store, concept)))) {
+    await createNote(store, concept, options.title)
+  }
+  if (options.title !== undefined) {
     await okf(store, ['meta', 'set', concept, 'title', options.title])
   }
   const current = await readNote(store, concept)
@@ -209,21 +269,117 @@ export async function noteText(store: Store, concept: string): Promise<string> {
   return `${heading}\n\n${note.body.trim() || '(empty)'}`
 }
 
+export type LineageIndex = {
+  byConcept: ReadonlyMap<string, HandoffLineage>
+  readableConcepts: (principal: HandoffLineage) => ReadonlySet<string>
+  canReadTranscript: (principal: HandoffLineage, sessionId: string, agentId?: string) => boolean
+}
+
+export async function lineageIndex(store: Store): Promise<LineageIndex> {
+  const listed = await okf(store, ['list', HANDOFF_DIR, '--tag', HANDOFF_TAG]).catch(() => [])
+  const concepts = (Array.isArray(listed) ? listed : [])
+    .filter((item): item is Record<string, unknown> & { id: string } => isRecord(item) && typeof item.id === 'string')
+    .map(item => item.id)
+  const entries = await Promise.all(concepts.map(async concept => {
+    const lineage = await readLineage(store, concept).catch(() => undefined)
+
+    return lineage === undefined ? undefined : [concept, lineage] as const
+  }))
+  const byConcept = new Map(entries.filter(entry => entry !== undefined))
+
+  return {
+    byConcept,
+    readableConcepts(principal) {
+      return new Set([...byConcept].filter(([, target]) => canReadLineage(principal, target)).map(([concept]) => concept))
+    },
+    canReadTranscript(principal, sessionId, agentId) {
+      return [...byConcept.values()].some(target =>
+        canReadLineage(principal, target) &&
+        target.transcript.session_id === sessionId &&
+        target.transcript.agent_id === agentId,
+      )
+    },
+  }
+}
+
+type SearchNote = Record<string, unknown> & { id: string; matches: unknown[] }
+
+function containsQuery(text: string, terms: readonly string[]): boolean {
+  const lowered = text.toLowerCase()
+
+  return terms.some(term => lowered.includes(term))
+}
+
+async function searchAllowedNotes(
+  store: Store,
+  scope: string,
+  query: string,
+  allowedConcepts: ReadonlySet<string>,
+): Promise<SearchNote[]> {
+  const terms = [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))]
+  const concepts = [...allowedConcepts].filter(concept => concept.startsWith(`${scope}/`))
+  const candidates = await Promise.all(concepts.map(async id => {
+    const [metadata, note] = await Promise.all([
+      okf(store, ['meta', 'get', id]).catch(() => undefined),
+      readNote(store, id),
+    ])
+    if (!isRecord(metadata) || note === undefined) {
+      return undefined
+    }
+    const matches: Record<string, unknown>[] = []
+    let score = 0
+    const addField = (field: string, value: unknown, weight: number) => {
+      const text = Array.isArray(value) ? value.filter(item => typeof item === 'string').join(' ') : value
+      if (typeof text !== 'string' || !containsQuery(text, terms)) return
+      if (matches.length < MAX_MATCHES_PER_NOTE) {
+        matches.push({ field, excerpt: clip(text, SEARCH_EXCERPT_CHARS) })
+      }
+      score += weight
+    }
+    addField('id', id, 8)
+    addField('title', metadata.title, 8)
+    addField('tags', metadata.tags, 4)
+    addField('description', metadata.description, 2)
+    for (const [index, line] of note.body.split('\n').entries()) {
+      if (containsQuery(line, terms)) {
+        if (matches.length < MAX_MATCHES_PER_NOTE) {
+          matches.push({ field: 'body', line: index + 1, excerpt: clip(line, SEARCH_EXCERPT_CHARS) })
+        }
+        score += 1
+      }
+    }
+
+    return matches.length === 0 ? undefined : { id, title: metadata.title, matches, score }
+  }))
+
+  const ranked = candidates.filter((candidate): candidate is Exclude<typeof candidate, undefined> => candidate !== undefined)
+
+  return ranked
+    .sort((left, right) => right.score - left.score || left.id.localeCompare(right.id))
+    .slice(0, SEARCH_CANDIDATES)
+}
+
 export async function searchNotesText(
   store: Store,
   folder: string,
   query: string,
   limit: number,
   allProjects = false,
+  allowedConcepts?: ReadonlySet<string>,
 ): Promise<string> {
   const scope = allProjects ? HANDOFF_DIR : folder
   if (!(await store.host.exists(`${store.root}/${scope}`))) {
     return allProjects ? 'No handoff note has been written yet.' : 'No handoff note has been written in this project yet.'
   }
-  const found = await okf(store, ['search', query, '--tag', HANDOFF_TAG, '--limit', String(SEARCH_CANDIDATES), '--with-matches'])
+  const found = allowedConcepts === undefined
+    ? await okf(store, ['search', query, '--tag', HANDOFF_TAG, '--limit', String(SEARCH_CANDIDATES), '--with-matches'])
+    : await searchAllowedNotes(store, scope, query, allowedConcepts)
   const notes = (Array.isArray(found) ? found : []).filter(
-    (concept): concept is Record<string, unknown> & { id: string; matches: unknown[] } =>
-      isRecord(concept) && typeof concept.id === 'string' && concept.id.startsWith(`${scope}/`) && Array.isArray(concept.matches),
+    (concept): concept is SearchNote =>
+      isRecord(concept) &&
+      typeof concept.id === 'string' &&
+      concept.id.startsWith(`${scope}/`) &&
+      Array.isArray(concept.matches),
   )
   if (notes.length === 0) {
     return `No handoff note of ${allProjects ? 'any project' : 'this project'} matches "${query}".`
