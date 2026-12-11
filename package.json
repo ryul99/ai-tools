@@ -30,7 +30,7 @@
     ]
   },
   "scripts": {
-    "test": "node --test shared/",
+    "test": "node --test shared/ plugins/okf-wiki-handoff/pi/compaction.test.ts",
     "typecheck": "tsc --noEmit"
   }
 }

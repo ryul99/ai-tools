@@ -1,6 +1,6 @@
 {
   "name": "okf-wiki-handoff-mod",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "description": "Claude Code mod with lineage-scoped notes, note-replacement compaction for main and subagent conversations, main-session fresh contexts, and access-controlled transcript search",
   "author": {
     "name": "ryul99",

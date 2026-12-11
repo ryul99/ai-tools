@@ -4,9 +4,9 @@ Code shared by the plugins in this repository. Plugins import it through a symli
 
 Two layers, with different rules:
 
-- `core/` — plain TypeScript with no imports, safe for any host.
+- `core/` — host-neutral TypeScript with no external package or host API imports. Relative imports within `core/` are allowed.
 - `pi/` — imports `@earendil-works/pi-*`; used by the Pi extensions only.
 
 Keep both dependency-light. If something needs the network, the filesystem, or host-specific APIs, it belongs in a plugin, not here.
 
-Checks from the repo root: `npm run typecheck` and `npm test` (`node --test shared/`).
+Checks from the repo root: `npm run typecheck` and `npm test`.

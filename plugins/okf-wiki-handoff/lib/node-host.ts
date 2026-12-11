@@ -4,9 +4,9 @@ import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
-import type { DirEntry, Host } from './core/notes.ts'
-import { locateOkf } from './core/okf_cli.ts'
-import type { OkfCommand } from './core/okf_cli.ts'
+import type { DirEntry, Host } from '../shared/core/okf-wiki-handoff/notes.ts'
+import { locateOkf } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
+import type { OkfCommand } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
 
 const OKF_TIMEOUT_MS = 30_000
 

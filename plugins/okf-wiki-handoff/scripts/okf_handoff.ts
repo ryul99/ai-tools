@@ -16,11 +16,11 @@ import {
   noteConcept,
   noteName,
   parsePositive,
-} from '../lib/core/common.ts'
-import { HISTORY_TOOLS, isHistoryTool, runHistoryTool } from '../lib/core/history.ts'
-import type { Locator } from '../lib/core/history.ts'
-import { latestUsage, parseItems } from '../lib/core/transcript.ts'
-import type { Usage } from '../lib/core/transcript.ts'
+} from '../shared/core/okf-wiki-handoff/common.ts'
+import { HISTORY_TOOLS, isHistoryTool, runHistoryTool } from '../shared/core/okf-wiki-handoff/history.ts'
+import type { Locator } from '../shared/core/okf-wiki-handoff/history.ts'
+import { latestUsage, parseItems } from '../shared/core/okf-wiki-handoff/transcript.ts'
+import type { Usage } from '../shared/core/okf-wiki-handoff/transcript.ts'
 import {
   EDITS_PROPERTY,
   editNote,
@@ -37,10 +37,10 @@ import {
   searchNotesText,
   utcMinute,
   writeNote,
-} from '../lib/core/notes.ts'
-import type { Store } from '../lib/core/notes.ts'
-import { ensureOkf, locateOkf, pathExport } from '../lib/core/okf_cli.ts'
-import type { OkfCommand, OkfSetup } from '../lib/core/okf_cli.ts'
+} from '../shared/core/okf-wiki-handoff/notes.ts'
+import type { Store } from '../shared/core/okf-wiki-handoff/notes.ts'
+import { ensureOkf, locateOkf, pathExport } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
+import type { OkfCommand, OkfSetup } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
 import { createNodeHost, lineCount, runCommand } from '../lib/node-host.ts'
 
 const VERSION = '0.5.0'

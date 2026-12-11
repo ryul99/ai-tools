@@ -1,5 +1,5 @@
-// Shared by okf-wiki-handoff and okf-wiki-handoff-mod (through its `hooks/core` link), so it
-// imports nothing the mod engine lacks: only plain syntax, no Node builtins.
+// Shared by okf-wiki-handoff and okf-wiki-handoff-mod. Keep it free of host APIs so
+// Node, Pi, and the mod engine can run the same implementation.
 
 export const OKF_SOURCE = 'git+https://github.com/ryul99/okf-wiki.git'
 

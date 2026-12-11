@@ -1,6 +1,6 @@
 {
   "name": "okf-wiki-handoff",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "description": "Keeps OKF handoff notes across compaction and gives Pi child sessions lineage-scoped notes with access-controlled note and transcript search.",
   "author": {
     "name": "ryul99",

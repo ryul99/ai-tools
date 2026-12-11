@@ -8,7 +8,7 @@ import {
   parseLineage,
   rootLineage,
   sameLineage,
-} from '../../plugins/okf-wiki-handoff/lib/core/lineage.ts'
+} from './lineage.ts'
 
 test('rootLineage creates a valid root identity', () => {
   const lineage = rootLineage('pi', 'root-session')

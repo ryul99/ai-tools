@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PromptSubmitInput, Register } from 'claude-code'
 
 import type { LessonView } from '../types'
-import { lessonPrompt, parseLesson } from './core/lesson.ts'
+import { lessonPrompt, parseLesson } from '../shared/core/english-lecturer/lesson.ts'
 
 const COMMAND = 'english-lecturer'
 const ENABLED_KEY = 'enabled'

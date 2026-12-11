@@ -1,8 +1,8 @@
 import type { ExtensionAPI, ExtensionContext, Theme } from '@earendil-works/pi-coding-agent'
 import { wrapTextWithAnsi } from '@earendil-works/pi-tui'
 
-import { lessonPrompt, parseLesson } from '../lib/core/lesson.ts'
-import type { Lesson } from '../lib/core/lesson.ts'
+import { lessonPrompt, parseLesson } from '../shared/core/english-lecturer/lesson.ts'
+import type { Lesson } from '../shared/core/english-lecturer/lesson.ts'
 import { createButtonWidget } from '../shared/pi/button-widget.ts'
 import { addTokenUsage, emptyTokenUsage, formatTokenUsage } from '../shared/core/token-usage.ts'
 import type { TokenUsage } from '../shared/core/token-usage.ts'

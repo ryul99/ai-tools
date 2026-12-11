@@ -5,8 +5,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { LESSON_SCHEMA, lessonPrompt, toLesson } from '../lib/core/lesson.ts'
-import type { Lesson } from '../lib/core/lesson.ts'
+import { LESSON_SCHEMA, lessonPrompt, toLesson } from '../shared/core/english-lecturer/lesson.ts'
+import type { Lesson } from '../shared/core/english-lecturer/lesson.ts'
 
 const LESSON_TIMEOUT_MS = 110_000
 

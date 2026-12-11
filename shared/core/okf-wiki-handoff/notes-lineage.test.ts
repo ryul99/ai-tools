@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { childLineage, rootLineage } from '../../plugins/okf-wiki-handoff/lib/core/lineage.ts'
+import { childLineage, rootLineage } from './lineage.ts'
 import {
   ensureLineage,
   lineageIndex,
   searchNotesText,
-} from '../../plugins/okf-wiki-handoff/lib/core/notes.ts'
-import type { Host, Store } from '../../plugins/okf-wiki-handoff/lib/core/notes.ts'
+} from './notes.ts'
+import type { Host, Store } from './notes.ts'
 
 type NoteRecord = { metadata: Record<string, unknown>; body: string }
 

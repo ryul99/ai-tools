@@ -1,5 +1,5 @@
-// Shared by okf-wiki-handoff and okf-wiki-handoff-mod (through its `hooks/core` link), so it
-// imports nothing but its own files: Node runs it in the plugin and the mod engine in the mod.
+// Shared by okf-wiki-handoff and okf-wiki-handoff-mod. Keep this module host-neutral so
+// Node, Pi, and the mod engine can run the same implementation.
 
 export const MARKER = '[okf-wiki-handoff]'
 export const BUNDLE_NAME = 'okf-handoff'

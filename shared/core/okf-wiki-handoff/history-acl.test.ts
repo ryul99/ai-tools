@@ -5,10 +5,10 @@ import {
   historyListText,
   historyReadText,
   historySearchText,
-} from '../../plugins/okf-wiki-handoff/lib/core/history.ts'
-import type { Locator } from '../../plugins/okf-wiki-handoff/lib/core/history.ts'
-import { canReadLineage, childLineage, rootLineage } from '../../plugins/okf-wiki-handoff/lib/core/lineage.ts'
-import type { Host } from '../../plugins/okf-wiki-handoff/lib/core/notes.ts'
+} from './history.ts'
+import type { Locator } from './history.ts'
+import { canReadLineage, childLineage, rootLineage } from './lineage.ts'
+import type { Host } from './notes.ts'
 
 const transcripts: Record<string, string[]> = {
   '/sessions/root.jsonl': [JSON.stringify({ type: 'message', message: { role: 'user', content: 'root secret needle' } })],

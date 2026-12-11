@@ -2,8 +2,8 @@ import { convertToLlm, estimateTokens, serializeConversation } from '@earendil-w
 import type { ExtensionContext, SessionProjection } from '@earendil-works/pi-coding-agent'
 import type { AssistantMessage, Message, Model, ThinkingLevel } from '@earendil-works/pi-ai'
 
-import { isRecord, MARKER } from '../lib/core/common.ts'
-import { NOTE_CONTENT } from '../lib/core/notes.ts'
+import { isRecord, MARKER } from '../shared/core/okf-wiki-handoff/common.ts'
+import { NOTE_CONTENT } from '../shared/core/okf-wiki-handoff/notes.ts'
 
 export const FRESH_TOKENS = 10_000
 export const DEFAULT_MARGIN_PERCENT = 5

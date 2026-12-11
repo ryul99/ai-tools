@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import type { ExtensionContext, SessionProjection } from '@earendil-works/pi-coding-agent'
 import type { AssistantMessage, Message, Model, Usage } from '@earendil-works/pi-ai'
 
-import { refreshNote } from '../../plugins/okf-wiki-handoff/pi/compaction.ts'
+import { refreshNote } from './compaction.ts'
 
 const usage: Usage = {
   input: 1,

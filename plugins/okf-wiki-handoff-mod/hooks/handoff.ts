@@ -1,7 +1,7 @@
 import type { SessionMessage } from 'claude-code'
 
-import { MARKER, clip, isRecord } from './core/common.ts'
-import { NOTE_CONTENT, NOTE_STEWARDSHIP, NOTE_UPKEEP } from './core/notes.ts'
+import { MARKER, clip, isRecord } from '../shared/core/okf-wiki-handoff/common.ts'
+import { NOTE_CONTENT, NOTE_STEWARDSHIP, NOTE_UPKEEP } from '../shared/core/okf-wiki-handoff/notes.ts'
 
 export const PLUGIN = 'okf-wiki-handoff-mod'
 export const SECTION_ID = `${PLUGIN}:handoff`

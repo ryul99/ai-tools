@@ -18,12 +18,12 @@ import {
   noteName,
   parsePositive,
   projectKey,
-} from './core/common.ts'
-import { canReadLineage, canWriteLineage, childLineage, rootLineage } from './core/lineage.ts'
-import type { HandoffLineage } from './core/lineage.ts'
-import { HISTORY_TOOLS, claudeAgentTranscript, runHistoryTool } from './core/history.ts'
-import type { HistoryToolName, Locator } from './core/history.ts'
-import { latestUsage, parseItems } from './core/transcript.ts'
+} from '../shared/core/okf-wiki-handoff/common.ts'
+import { canReadLineage, canWriteLineage, childLineage, rootLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
+import type { HandoffLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
+import { HISTORY_TOOLS, claudeAgentTranscript, runHistoryTool } from '../shared/core/okf-wiki-handoff/history.ts'
+import type { HistoryToolName, Locator } from '../shared/core/okf-wiki-handoff/history.ts'
+import { latestUsage, parseItems } from '../shared/core/okf-wiki-handoff/transcript.ts'
 import {
   EDITS_PROPERTY,
   MAX_SEARCH_RESULTS,
@@ -38,9 +38,9 @@ import {
   savedText,
   searchNotesText,
   writeNote,
-} from './core/notes.ts'
-import type { DirEntry, Host, LineageIndex, Store } from './core/notes.ts'
-import { ensureOkf, okfFolder } from './core/okf_cli.ts'
+} from '../shared/core/okf-wiki-handoff/notes.ts'
+import type { DirEntry, Host, LineageIndex, Store } from '../shared/core/okf-wiki-handoff/notes.ts'
+import { ensureOkf, okfFolder } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
 import {
   CONTINUE_PROMPT,
   PLUGIN,

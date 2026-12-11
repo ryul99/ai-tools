@@ -1,5 +1,5 @@
-// Shared by english-lecturer and english-lecturer-mod (through its `hooks/core` link), so it
-// imports nothing: Node runs it in the plugin and the mod engine in the mod.
+// Shared by the english-lecturer hook, Pi extension, and mod. Keep it host-neutral so
+// Node and the mod engine can run the same implementation.
 
 export type CorrectionCategory = 'grammar' | 'vocabulary' | 'style' | 'spelling' | 'word_order'
 
