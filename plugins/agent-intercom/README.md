@@ -14,6 +14,8 @@ One plugin per host, three flavors:
 
 ## Setup
 
+Bundled MCP registrations pin the server to `v0.2.0`.
+
 ### Pi
 
 ```sh
@@ -61,10 +63,9 @@ uses the MCP tools (`inbox`, `mark_read`, `send`, `history`, `wait`) to read
 and reply. The plugin never marks anything read; only the `mark_read` tool
 does.
 
-Notifications never include message bodies. Prompt injection, `wait`, and the
-Pi wake path all list only unread message ids (plus sender and timestamp);
-the agent reads bodies with the `inbox` tool (pass `ids` to fetch specific
-messages), then calls `mark_read`.
+Notifications list message IDs, senders, and timestamps, never bodies.
+`inbox` shows previews; pass `ids` to read full messages, then call `mark_read`
+after handling them.
 
 On Pi, the extension also watches this session's inbox directory. When a new
 message file appears, it injects the ids into the session and asks Pi to act

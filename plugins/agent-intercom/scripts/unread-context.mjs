@@ -55,7 +55,7 @@ function main() {
   if (unread.length === 0) process.exit(0);
 
   const lines = [
-    `[agent-intercom] ${unread.length} unread message(s). Use the agent-intercom MCP inbox tool to read them, then mark_read.`,
+    `[agent-intercom] Unread messages: ${unread.length}. Read full messages with inbox(ids), then mark_read after handling them.`,
   ];
   for (const message of unread) {
     lines.push(`- ${message.id} from ${message.fromLabel} (${message.fromTool}) at ${message.createdAt}`);

@@ -119,7 +119,7 @@ function renderUnreadLines(messages: MessageRecord[]): string[] {
 
 function renderUnread(messages: MessageRecord[]): string {
   const lines = [
-    `[agent-intercom] ${messages.length} unread message(s) from other agent sessions. Use the agent-intercom MCP inbox tool to read them, then mark_read.`,
+    `[agent-intercom] Unread messages: ${messages.length}. Read full messages with inbox(ids), then mark_read after handling them.`,
     ...renderUnreadLines(messages),
   ]
   return lines.join('\n')
@@ -127,9 +127,9 @@ function renderUnread(messages: MessageRecord[]): string {
 
 function renderWake(messages: MessageRecord[]): string {
   const lines = [
-    `[agent-intercom] ${messages.length} new message(s) arrived from other agent sessions:`,
+    `[agent-intercom] New messages: ${messages.length}.`,
     ...renderUnreadLines(messages),
-    'Read them with the agent-intercom MCP inbox tool, then mark_read.',
+    'Read full messages with inbox(ids), then mark_read after handling them.',
   ]
   return lines.join('\n')
 }
@@ -139,7 +139,7 @@ export default function agentIntercom(pi: ExtensionAPI): void {
   // mcp.json entries win over this registration, so manual setups are safe.
   pi.registerMcpServer('agent-intercom', {
     command: 'npx',
-    args: ['--yes', 'github:ryul99/agent-intercom'],
+    args: ['--yes', 'github:ryul99/agent-intercom#v0.2.0'],
     exposure: 'direct',
     description: '1:1 async messages between agent sessions on this machine',
   })
