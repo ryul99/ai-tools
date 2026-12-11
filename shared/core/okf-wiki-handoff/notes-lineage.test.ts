@@ -155,3 +155,16 @@ test('ACL note search reads only allowed concepts and never runs bundle-wide sea
   assert.equal(calls.some(args => args.includes('handoff/project/denied')), false)
   assert.equal(calls.some(args => args[2] === 'search'), false)
 })
+
+test('ACL search counts all scoped matches before applying the display limit', async () => {
+  const notes = Object.fromEntries(Array.from({ length: 502 }, (_, index) => [
+    `handoff/project/${index}`, { metadata: { title: `Note ${index}` }, body: 'needle' },
+  ]))
+  const text = await searchNotesText(
+    fakeStore(notes), 'handoff/project', 'needle', 1, false, new Set(Object.keys(notes)),
+  )
+
+  assert.match(text, /project\/0/)
+  assert.match(text, /501 more notes/)
+  assert.equal(text.split('\n').filter(line => line.startsWith('- `')).length, 1)
+})

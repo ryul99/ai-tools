@@ -4,7 +4,7 @@ type StoredNote = { metadata: Record<string, unknown>; body: string; identity: s
 
 type ProcessInput = { argv: string[]; init?: { stdin?: string }; stdin?: string; options?: { stdin?: string } }
 
-function fakeHost(on: Parameters<Parameters<typeof test>[1]>[1]) {
+function fakeHost(on: Parameters<Parameters<typeof test>[1]>[1], version = '0.3.0') {
   const notes = new Map<string, StoredNote>()
   const store = new Map<string, unknown>()
   const toasts: string[] = []
@@ -42,6 +42,9 @@ function fakeHost(on: Parameters<Parameters<typeof test>[1]>[1]) {
     }
     if (argv[0] !== '/usr/bin/okf') {
       return { value: { exitCode: 1, stdout: '', stderr: 'unsupported process' } }
+    }
+    if (argv[1] === '--version') {
+      return { value: { exitCode: 0, stdout: `okf ${version}\n`, stderr: '' } }
     }
     const rawArgs = argv.slice(3)
     const args = rawArgs[0] === '--root' ? rawArgs.slice(2) : rawArgs
@@ -115,6 +118,20 @@ const WRITE_TOOL = 'mcp__okf-wiki-handoff-mod__handoff_write'
 const NEW_CONTEXT_TOOL = 'mcp__okf-wiki-handoff-mod__new_context'
 
 describe('lineage lifecycle', () => {
+  test('an incompatible CLI cannot create or write notes', async ($, on) => {
+    const { notes, toasts } = fakeHost(on, '0.2.0')
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    on('turn.start', ($, e) => ({ turnId: e.turnId }))
+
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+    await $.turn.start({ turnId: 'turn', text: 'task' } as never)
+    const result = await $.tool.call({ tool: WRITE_TOOL, body: 'must not be saved' } as never)
+
+    expect(notes.size).toBe(0)
+    expect(toasts.some(text => text.includes('found 0.2.0'))).toBe(true)
+    expect(result.result).toContain('0.3.0 or newer')
+  })
+
   test('session start and first subagent turn eagerly create authoritative lineage metadata', async ($, on) => {
     const { notes, toasts } = fakeHost(on)
     on('session.start', ($, e) => ({ cwd: e.cwd }))

@@ -1,11 +1,12 @@
 ---
 name: okf-wiki
 description: Manage file-based Open Knowledge Format (OKF) wiki bundles with the okf CLI. Use when you need to initialize an OKF bundle; create, inspect, search, or edit concepts; manage frontmatter, tags, sources, verification, trust, or lifecycle metadata; audit validation, links, citations, or stale content; or safely move a concept while preserving internal references.
+compatibility: Requires a stable okf CLI version 0.3.0 or newer.
 ---
 
 # OKF Wiki
 
-Use `okf` for structural, metadata, and body operations while keeping Markdown files authoritative. Assume the command is installed and invoke it directly.
+Use `okf` for structural, metadata, and body operations while keeping Markdown files authoritative. Check `okf --version` once before using it in a session. Require a stable CLI version 0.3.0 or newer; if missing, older, or unrecognized, stop and ask the user to install or upgrade using the repository README. Do not install or replace it without approval.
 
 ## Route the task
 

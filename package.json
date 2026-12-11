@@ -1,6 +1,6 @@
 {
   "name": "ryul99-ai-tools",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "keywords": [
     "pi-package"
@@ -31,6 +31,7 @@
   },
   "scripts": {
     "test": "node --test shared/ plugins/okf-wiki-handoff/pi/compaction.test.ts plugins/you-should-know/pi/",
+    "test:okf": "node --test plugins/okf-wiki-handoff/lib/okf.integration.test.ts",
     "typecheck": "tsc --noEmit"
   }
 }

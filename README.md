@@ -23,14 +23,24 @@ A small collection of plugins for Codex, Claude Code, and Pi.
 ## Installation
 
 Install only the plugins you need. `okf-wiki` and `okf-wiki-handoff` require
-the `okf` CLI:
+a stable `okf` CLI version 0.3.0 or newer. Install the tested release:
 
 ```sh
-uv tool install git+https://github.com/ryul99/okf-wiki.git
+uv tool install git+https://github.com/ryul99/okf-wiki.git@v0.3.0
+okf --version
 ```
 
-The Codex and Claude Code handoff plugins install it automatically when
-missing; Pi does not. The hook plugins (`english-lecturer`,
+The handoff plugins check the installed CLI version. Codex and Claude Code
+install the pinned release automatically when missing; Pi does not. An older
+or unrecognized version disables handoff operations with an upgrade notice;
+it is never replaced automatically. To replace an older installation, run:
+
+```sh
+uv tool install --force git+https://github.com/ryul99/okf-wiki.git@v0.3.0
+okf --version
+```
+
+Restart the host (or reload Pi) after upgrading. The hook plugins (`english-lecturer`,
 `okf-wiki-handoff`) require Node.js 22.18 or newer.
 
 ### Codex

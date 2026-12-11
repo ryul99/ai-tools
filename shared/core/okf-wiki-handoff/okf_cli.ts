@@ -1,7 +1,8 @@
 // Shared by okf-wiki-handoff and okf-wiki-handoff-mod. Keep it free of host APIs so
 // Node, Pi, and the mod engine can run the same implementation.
 
-export const OKF_SOURCE = 'git+https://github.com/ryul99/okf-wiki.git'
+export const OKF_MIN_VERSION = '0.3.0'
+export const OKF_SOURCE = `git+https://github.com/ryul99/okf-wiki.git@v${OKF_MIN_VERSION}`
 
 const LOCATE_TIMEOUT_MS = 10_000
 const INSTALL_TIMEOUT_MS = 240_000
@@ -47,10 +48,39 @@ function uvInstalledOkf(dir: string): string[] {
   return [`${base}/okf.exe`, `${base}/okf`]
 }
 
+function versionError(path: string, detail: string): Error {
+  return new Error(
+    `okf at ${path} requires a stable version ${OKF_MIN_VERSION} or newer: ${detail}. ` +
+    `Run \`uv tool install --force ${OKF_SOURCE}\`, then check \`okf --version\` and restart the host.`,
+  )
+}
+
+function checkedVersion(command: OkfCommand, result: Awaited<ReturnType<Run>>): OkfCommand {
+  if (result.exitCode !== 0) {
+    throw versionError(command.path, `version check failed: ${result.stderr.trim() || `exit ${result.exitCode}`}`)
+  }
+  const match = /^okf (\d+)\.(\d+)\.(\d+)$/.exec(result.stdout.trim())
+  if (match === null) {
+    throw versionError(command.path, 'unrecognized version output')
+  }
+  const actual = match.slice(1).map(Number)
+  const minimum = OKF_MIN_VERSION.split('.').map(Number)
+  const different = actual.findIndex((part, index) => part !== minimum[index])
+  if (!actual.every(Number.isSafeInteger) || (different !== -1 && actual[different] < minimum[different])) {
+    throw versionError(command.path, `found ${match.slice(1).join('.')}`)
+  }
+
+  return command
+}
+
 export async function locateOkf(run: Run): Promise<OkfCommand | undefined> {
   const onPath = await probeOnPath(run)
   if (onPath !== undefined) {
-    return { path: onPath, isOnPath: true }
+    const version = await run([onPath, '--version'], LOCATE_TIMEOUT_MS).catch((error: unknown) => {
+      throw versionError(onPath, failure(error))
+    })
+
+    return checkedVersion({ path: onPath, isOnPath: true }, version)
   }
   const dir = await run(['uv', 'tool', 'dir', '--bin'], LOCATE_TIMEOUT_MS)
     .then(ran => (ran.exitCode === 0 ? firstLine(ran.stdout) : undefined))
@@ -58,12 +88,11 @@ export async function locateOkf(run: Run): Promise<OkfCommand | undefined> {
   if (dir === undefined) {
     return undefined
   }
-  // Verify a candidate by running it: no filesystem access available here, and the
-  // mod engine may lack one. Any exit counts as found; only "cannot start" counts as missing.
+  // Only a failure to start means missing; an unusable version must not trigger installation.
   for (const candidate of uvInstalledOkf(dir)) {
-    const probe = await run([candidate, '--help'], LOCATE_TIMEOUT_MS).catch(() => undefined)
+    const probe = await run([candidate, '--version'], LOCATE_TIMEOUT_MS).catch(() => undefined)
     if (probe !== undefined) {
-      return { path: candidate, isOnPath: false }
+      return checkedVersion({ path: candidate, isOnPath: false }, probe)
     }
   }
 
@@ -75,26 +104,30 @@ function failure(error: unknown): string {
 }
 
 export async function ensureOkf(run: Run, onInstall?: () => void): Promise<OkfSetup> {
-  const found = await locateOkf(run)
-  if (found !== undefined) {
-    return { ...found, isInstalled: false }
-  }
-  onInstall?.()
-  const ran = await run(['uv', 'tool', 'install', OKF_SOURCE], INSTALL_TIMEOUT_MS).catch((error: unknown) => ({
-    exitCode: -1,
-    stdout: '',
-    stderr: failure(error),
-  }))
-  if (ran.exitCode !== 0) {
-    const detail = ran.stderr.trim() || ran.stdout.trim() || `exit ${ran.exitCode}`
+  try {
+    const found = await locateOkf(run)
+    if (found !== undefined) {
+      return { ...found, isInstalled: false }
+    }
+    onInstall?.()
+    const ran = await run(['uv', 'tool', 'install', OKF_SOURCE], INSTALL_TIMEOUT_MS).catch((error: unknown) => ({
+      exitCode: -1,
+      stdout: '',
+      stderr: failure(error),
+    }))
+    if (ran.exitCode !== 0) {
+      const detail = ran.stderr.trim() || ran.stdout.trim() || `exit ${ran.exitCode}`
 
-    return { error: `okf is not installed, and \`uv tool install ${OKF_SOURCE}\` failed: ${detail}` }
-  }
-  const installed = await locateOkf(run)
+      return { error: `okf is not installed, and \`uv tool install ${OKF_SOURCE}\` failed: ${detail}` }
+    }
+    const installed = await locateOkf(run)
 
-  return installed === undefined
-    ? { error: 'uv installed okf, but it is neither on the PATH nor in `uv tool dir --bin`' }
-    : { ...installed, isInstalled: true }
+    return installed === undefined
+      ? { error: 'uv installed okf, but it is neither on the PATH nor in `uv tool dir --bin`' }
+      : { ...installed, isInstalled: true }
+  } catch (error) {
+    return { error: failure(error) }
+  }
 }
 
 export function okfFolder(path: string): string {

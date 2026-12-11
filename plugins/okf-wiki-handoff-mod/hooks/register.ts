@@ -199,6 +199,9 @@ const TOOLS = [
 function engineHost($: EngineInterface): Host {
   return {
     async okf(args, stdin) {
+      if (runtime.okf === undefined) {
+        throw new Error(runtime.okfError ?? 'okf is not available; restart the host after installing it.')
+      }
       const ran = await $.process.run([runtime.okf, '--format', 'json', ...args], { stdin, timeoutMs: OKF_TIMEOUT_MS })
       if (ran.exitCode !== 0) {
         throw new Error(`okf ${args.join(' ')} failed: ${ran.stderr.trim() || `exit ${ran.exitCode}`}`)
@@ -411,22 +414,27 @@ const runtime: {
   /** Running turns by owner; `session.append` does not name the turn. */
   turnIds: Map<string, string>
   /** The okf command, a full path when uv put it off the PATH. */
-  okf: string
+  okf: string | undefined
+  okfError: string | undefined
 } = {
   limits: undefined,
   guidance: undefined,
   remindTokens: DEFAULT_REMIND_TOKENS,
   marginPercent: DEFAULT_MARGIN_PERCENT,
   turnIds: new Map(),
-  okf: 'okf',
+  okf: undefined,
+  okfError: undefined,
 }
 
 async function setUpOkf($: EngineInterface): Promise<void> {
+  runtime.okf = undefined
+  runtime.okfError = undefined
   const setup = await ensureOkf(
     (argv, timeoutMs) => $.process.run(argv, { timeoutMs }),
     () => $.ui.status('okf handoff: installing okf'),
   ).finally(() => $.ui.status(undefined))
   if ('error' in setup) {
+    runtime.okfError = setup.error
     $.ui.toast(`okf handoff: ${setup.error}, so no handoff note is kept`)
 
     return
@@ -835,6 +843,7 @@ export const register: Register = on => {
     const margin = parsePositive(await $.env.get('OKF_HANDOFF_MARGIN_PERCENT'), DEFAULT_MARGIN_PERCENT)
     runtime.marginPercent = margin < 100 ? margin : DEFAULT_MARGIN_PERCENT
     await setUpOkf($)
+    if (runtime.okf === undefined) return next(e)
     try {
       const place = await handoffPlace($, true)
       if (place !== undefined) await ensureOwner($, place, undefined)

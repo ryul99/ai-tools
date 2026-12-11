@@ -41,7 +41,6 @@ export const NOTE_UPKEEP =
 export const NOTE_STEWARDSHIP =
   'What is outdated in it costs room and misleads. When and how you update it is your call, and the person does not need to hear about it.'
 
-const SEARCH_CANDIDATES = 500
 export const MAX_SEARCH_RESULTS = 50
 const MAX_LINES_PER_NOTE = 3
 const MAX_MATCHES_PER_NOTE = 200
@@ -354,9 +353,19 @@ async function searchAllowedNotes(
 
   const ranked = candidates.filter((candidate): candidate is Exclude<typeof candidate, undefined> => candidate !== undefined)
 
-  return ranked
-    .sort((left, right) => right.score - left.score || left.id.localeCompare(right.id))
-    .slice(0, SEARCH_CANDIDATES)
+  return ranked.sort((left, right) => right.score - left.score || left.id.localeCompare(right.id))
+}
+
+async function searchCliNotes(store: Store, query: string): Promise<SearchNote[]> {
+  const found = await okf(store, ['search', query, '--tag', HANDOFF_TAG, '--with-matches'])
+  if (
+    !Array.isArray(found) ||
+    !found.every((item): item is SearchNote => isRecord(item) && typeof item.id === 'string' && Array.isArray(item.matches))
+  ) {
+    throw new Error('okf search returned an invalid result; expected an array of concepts with id and matches.')
+  }
+
+  return found
 }
 
 export async function searchNotesText(
@@ -372,15 +381,9 @@ export async function searchNotesText(
     return allProjects ? 'No handoff note has been written yet.' : 'No handoff note has been written in this project yet.'
   }
   const found = allowedConcepts === undefined
-    ? await okf(store, ['search', query, '--tag', HANDOFF_TAG, '--limit', String(SEARCH_CANDIDATES), '--with-matches'])
+    ? await searchCliNotes(store, query)
     : await searchAllowedNotes(store, scope, query, allowedConcepts)
-  const notes = (Array.isArray(found) ? found : []).filter(
-    (concept): concept is SearchNote =>
-      isRecord(concept) &&
-      typeof concept.id === 'string' &&
-      concept.id.startsWith(`${scope}/`) &&
-      Array.isArray(concept.matches),
-  )
+  const notes = found.filter(concept => concept.id.startsWith(`${scope}/`))
   if (notes.length === 0) {
     return `No handoff note of ${allProjects ? 'any project' : 'this project'} matches "${query}".`
   }

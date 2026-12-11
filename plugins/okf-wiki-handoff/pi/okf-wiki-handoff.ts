@@ -15,14 +15,14 @@ import { canWriteLineage, childLineage, rootLineage } from '../shared/core/okf-w
 import type { HandoffLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
 import { EDITS_PROPERTY, editNote, ensureNote, lineageIndex, MAX_SEARCH_RESULTS, NOTE_CONTENT, NOTE_UPKEEP, noteText, noteTitle, parseEdits, readNote, savedText, searchNotesText, writeNote } from '../shared/core/okf-wiki-handoff/notes.ts'
 import type { LineageIndex, Store } from '../shared/core/okf-wiki-handoff/notes.ts'
-import { locateOkf } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
+import { locateOkf, OKF_MIN_VERSION, OKF_SOURCE } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
 import type { OkfCommand } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
 import { createNodeHost, runCommand } from '../lib/node-host.ts'
 
 import { CONTINUE_PROMPT, DEFAULT_MARGIN_PERCENT, FRESH_TOKENS, handoffSummary, keptHistory, refreshNote } from './compaction.ts'
 
 const ID = 'okf-wiki-handoff'
-const MISSING_OKF = 'Install okf (0.2.0 or newer), then reload Pi to enable handoff notes.'
+const MISSING_OKF = `Install okf ${OKF_MIN_VERSION} or newer with \`uv tool install ${OKF_SOURCE}\`, then reload Pi to enable handoff notes.`
 
 function hash(text: string): string {
   return createHash('sha256').update(text).digest('hex').slice(0, 16)
@@ -142,6 +142,7 @@ function noteBody(text: string | undefined): string {
 
 export default function (pi: ExtensionAPI) {
   let okf: OkfCommand | undefined
+  let okfError = MISSING_OKF
   const store: Store = {
     host: createNodeHost(async () => okf),
     root: join(getAgentDir(), BUNDLE_NAME),
@@ -160,7 +161,7 @@ export default function (pi: ExtensionAPI) {
 
   function requireOkf() {
     if (!okf) {
-      throw new Error(MISSING_OKF)
+      throw new Error(okfError)
     }
   }
 
@@ -268,9 +269,15 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.on('session_start', async (_event, ctx) => {
-    okf = await locateOkf(runCommand)
+    okf = undefined
+    okfError = MISSING_OKF
+    try {
+      okf = await locateOkf(runCommand)
+    } catch (error) {
+      okfError = errorText(error)
+    }
     if (!okf && ctx.hasUI && pi.getActiveTools().includes('handoff_write')) {
-      ctx.ui.notify(`${MARKER} ${MISSING_OKF}`, 'warning')
+      ctx.ui.notify(`${MARKER} ${okfError}`, 'warning')
     }
     childExtensionRegistration?.dispose()
     childExtensionRegistration = undefined

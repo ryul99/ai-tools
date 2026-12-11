@@ -4,6 +4,13 @@ Keeps session notes so Codex, Claude Code, and Pi can continue work after
 context compaction. The agent can also find notes and search past
 conversations.
 
+## Requirements
+
+Requires a stable `okf` CLI version 0.3.0 or newer. See the repository
+[installation guide](../../README.md#installation) for the pinned release and
+upgrade command. Startup checks the version; an incompatible installation
+is reported, not automatically replaced.
+
 ## How it works
 
 The agent records progress and decisions in its note; compaction uses the
@@ -24,6 +31,13 @@ To resume earlier work, ask the agent, for example:
 ```text
 Continue the task from this project's previous handoff notes.
 ```
+
+Handoff search fetches all matching tagged concepts before filtering by
+project and applying the requested display limit. Only the selected notes and
+excerpts reach the agent. Pi and the mod search only readable notes, also
+applying the display limit after filtering. Remaining-note counts cover the
+selected scope. Full CLI responses are held in memory; a large collection of
+notes and matches can increase process memory use.
 
 ## Stored data
 

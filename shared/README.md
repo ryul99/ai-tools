@@ -10,3 +10,7 @@ Two layers, with different rules:
 Keep both dependency-light. If something needs the network, the filesystem, or host-specific APIs, it belongs in a plugin, not here.
 
 Checks from the repo root: `npm run typecheck` and `npm test`.
+
+With the pinned `okf` CLI release on `PATH`, run `npm run test:okf` for the
+handoff integration tests. They use a temporary bundle and do not modify your
+wiki or install tools.
