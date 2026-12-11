@@ -1,44 +1,45 @@
 # You should know
 
-Reviews the current session, including tool results, and shows a short note
-above the editor about something important the human may have missed. On by
-default. The side model cannot execute tools or change the main conversation.
+Shows useful observations above Pi's editor based on the session and tool
+results. Enabled by default. The review model cannot run tools or change the
+conversation.
 
-## Commands
+## Controls
 
-- `/you-should-know on|off|status` — toggle checks or inspect model, effort,
-  check outcomes, and cache token counts
-- `/you-should-know more|fill|dismiss` — the same actions as the widget buttons
+- `/you-should-know on|off`: toggle checks.
+- `/you-should-know status`: show the model, effort, results, and token usage.
 
-## Buttons
+| Button | Command | Action |
+| --- | --- | --- |
+| Open | `/you-should-know more` | Expand the note. |
+| Fill | `/you-should-know fill` | Quote an opened note into an empty prompt; mark it useful. |
+| Dismiss | `/you-should-know dismiss` | Close the note; mark the topic as known. |
 
-- `[ Open ]` — expand the explanation
-- `[ Fill ]` — quote the note into an empty prompt box; record it as useful
-- `[ Dismiss ]` — close the note and mark the topic as already known
+Nothing is sent automatically, and drafts are never overwritten. Mouse clicks
+require Pi's fullscreen mode; commands work without it.
 
-Nothing is sent automatically, and an existing draft is never overwritten.
-Mouse clicks require Pi's fullscreen mode; otherwise, use the commands above.
+## Configuration
 
-## Config
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `YSN_PI_MODEL` | Review model as `provider/model-id` | Main model |
+| `YSN_PI_INTERVAL_SECONDS` | Minimum seconds between checks | `60` |
+| `YSN_PI_MIN_TURNS` | Minimum new completed agent turns | `5` |
 
-- `YSN_PI_MODEL` — optional `provider/model-id` (default: the main model).
-  The same provider and model inherit the main effort and thinking budgets;
-  any different model uses `low` effort and its own default budgets.
-- `YSN_PI_INTERVAL_SECONDS` — minimum time between checks (default: `60`)
-- `YSN_PI_MIN_TURNS` — minimum new completed agent turns (default: `5`)
+Time and turn settings must be positive integers; both thresholds must be
+met. A turn is an assistant response and its tool results. Checks pause while
+a note is visible or another check is running.
 
-Both time and turn requirements must be met. Checks pause while a note is
-visible or another check is running. Interval and turn values must be positive
-integers; a turn is an assistant response and its tool results.
+The same provider and model inherit the main model's effort and thinking
+budgets; a different model uses `low` effort and its default budgets.
 
-## History and usage
+## Data and model usage
 
-Recent notes and feedback are shared across sessions in the same working
-directory to reduce repetition. Up to 50 notes from the last 30 days are kept
-under `~/.pi/agent/you-should-know/` (or the configured Pi agent directory).
-The history stores notes and feedback, not a copy of the conversation.
+Sessions in the same working directory share up to 50 notes from the last
+30 days to reduce repetition. History lives under
+`~/.pi/agent/you-should-know/`, or the configured Pi agent directory, and
+stores notes and feedback, not conversations.
 
-Checks consume model usage and preserve the existing context prefix for
-prompt caching where possible; cache hits are not guaranteed. A provider
-override sends the observed context, including project instructions and tool
-results, to that provider.
+Checks consume model usage; prompt-cache hits are not guaranteed. Choosing
+another provider sends the observed context, including project instructions
+and tool results, to that provider.

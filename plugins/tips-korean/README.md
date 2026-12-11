@@ -1,11 +1,14 @@
 # Tips Korean
 
-Guidance for Korean users, the Korean language, and Korea-related contexts.
-See the [installation guide](../../README.md#installation); in Pi, invoke a
-skill with `/skill:<name>`.
+Skills for writing natural Korean:
 
-- `korean-writing`: Guidelines for writing fluent, natural Korean responses while preserving the intended meaning.
+- `korean-writing`: write clearly and naturally without changing the meaning.
+
+See [installation](../../README.md#installation). In Pi, use
+`/skill:korean-writing`.
 
 ## Acknowledgement
 
-[snflkd/fluent-korean](https://github.com/snflkd/fluent-korean) provided the two output-style documents whose shared guidance was adapted for `korean-writing`.
+Adapted from the shared guidance in
+[snflkd/fluent-korean](https://github.com/snflkd/fluent-korean)'s two
+output-style documents.

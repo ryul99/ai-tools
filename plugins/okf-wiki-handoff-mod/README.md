@@ -1,33 +1,24 @@
 # OKF Wiki Handoff (mod)
 
-An experimental Claude Code mod of [`okf-wiki-handoff`](../okf-wiki-handoff/README.md).
-Instead of adding the note to the CLI's compaction summary, it uses the note
-in place of the summary, and lets the agent continue in a fresh context near
-the context limit. Install either this mod or `okf-wiki-handoff`.
+An experimental Claude Code alternative to
+[okf-wiki-handoff](../okf-wiki-handoff/README.md). It replaces compaction
+summaries with session notes and lets the main agent resume in a fresh
+context. Install one version, not both.
 
-Installation, stored data, configuration, and history search are the same as
-in `okf-wiki-handoff`. `OKF_HANDOFF_MARGIN_PERCENT` applies here as in Pi.
+See [installation](../../README.md#installation) and the standard plugin's
+[configuration](../okf-wiki-handoff/README.md#configuration).
+`OKF_HANDOFF_MARGIN_PERCENT` applies to this mod.
 
-## Differences
+## Behavior and limits
 
-- Near the context limit, the main agent can save its note and continue in a
-  fresh context after the turn ends. Interrupting the turn or exiting the
-  session cancels it.
-- Automatic compaction and `/compact` replace both main-agent and subagent
-  conversations with the corresponding note. Without a usable note, normal
-  compaction runs with a notice.
-- Main and subagent notes are created eagerly and carry immutable lineage
-  metadata. Within one lineage graph, reads are limited to self and descendants,
-  so ancestors and siblings are hidden; valid records in other lineage graphs
-  are readable. Writes remain limited to self.
-- When `/goal` or another hook keeps the turn running, the main agent relies on
-  automatic compaction instead.
-- Claude Code 2.1.345 does not expose an agent-scoped target on
-  `session.compact({ instructions })`. A call made from an agent-bound
-  `turn.complete` reaches `session.compact` without `agentId`, so subagent
-  `new_context` fails closed. Automatic subagent compaction still uses the
-  subagent's note.
-
-The lineage restriction is logical access control in this mod's tools. It does
-not isolate notes from another process running as the same OS user with broad
-filesystem or shell access.
+- Main and subagent notes are created from the start and follow the standard
+  plugin's [access rules](../okf-wiki-handoff/README.md#storage-and-access).
+- Automatic compaction and `/compact` use the corresponding agent's note.
+  If no usable note is available, normal compaction runs with a notice.
+- The main agent can request `new_context` near the context limit. It runs
+  after the turn ends; interruption or session exit cancels it.
+- If `/goal` or another hook keeps the turn running, automatic compaction
+  takes over.
+- Subagent `new_context` is disabled: Claude Code 2.1.345 cannot target
+  compaction at a subagent conversation. Automatic subagent compaction
+  still uses that subagent's note.

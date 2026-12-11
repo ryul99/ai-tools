@@ -1,16 +1,24 @@
-# shared/
+# Shared code
 
-Code shared by the plugins in this repository. Plugins import it through a symlink at the plugin root, for example `plugins/okf-wiki-handoff/shared -> ../../shared`. A plugin never references paths outside its own directory: a copied plugin directory would break on `../../shared`. The repository as a whole is the unit of distribution, so the symlink target always exists inside it.
+Plugins import shared code through a symlink at their root:
+`shared -> ../../shared`. Distribute the whole repository; copying a plugin
+alone breaks the link.
 
-Two layers, with different rules:
+- `core/`: host-neutral TypeScript. Only relative imports within `core/`;
+  no external packages or host APIs.
+- `pi/`: Pi-specific helpers using `@earendil-works/pi-*`.
 
-- `core/` — host-neutral TypeScript with no external package or host API imports. Relative imports within `core/` are allowed.
-- `pi/` — imports `@earendil-works/pi-*`; used by the Pi extensions only.
+Keep dependencies minimal. Network and filesystem access belong in plugins.
 
-Keep both dependency-light. If something needs the network, the filesystem, or host-specific APIs, it belongs in a plugin, not here.
+## Checks
 
-Checks from the repo root: `npm run typecheck` and `npm test`.
+Run from the repository root:
 
-With the pinned `okf` CLI release on `PATH`, run `npm run test:okf` for the
-handoff integration tests. They use a temporary bundle and do not modify your
-wiki or install tools.
+```sh
+npm run typecheck
+npm test
+```
+
+With the [pinned `okf` CLI](../README.md#requirements) on `PATH`, run
+`npm run test:okf`. These integration tests use a temporary bundle; they
+neither modify your wiki nor install tools.
