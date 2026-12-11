@@ -132,6 +132,29 @@ describe('lineage lifecycle', () => {
     expect(result.result).toContain('0.3.0 or newer')
   })
 
+  test('a prompt composed while the session is starting still carries the note guidance', async ($, on) => {
+    const { notes, toasts } = fakeHost(on)
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    on('prompt.compose', () => ({ sections: [] }))
+
+    const [, composed] = await Promise.all([
+      $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' }),
+      $.prompt.compose({
+        model: 'model',
+        promptModel: 'model',
+        surfaces: ['terminal'],
+        tools: [],
+        outputStyle: null,
+        traits: [],
+      }),
+    ])
+
+    expect(toasts).toEqual([])
+    expect(notes.size).toBe(1)
+    const note = [...notes.keys()][0]?.slice('handoff/'.length) ?? 'missing note'
+    expect(composed.sections.some(section => section.text.includes(note))).toBe(true)
+  })
+
   test('session start and first subagent turn eagerly create authoritative lineage metadata', async ($, on) => {
     const { notes, toasts } = fakeHost(on)
     on('session.start', ($, e) => ({ cwd: e.cwd }))

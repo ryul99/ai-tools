@@ -416,6 +416,8 @@ const runtime: {
   /** The okf command, a full path when uv put it off the PATH. */
   okf: string | undefined
   okfError: string | undefined
+  /** `session.start`'s setup; the engine may compose the first prompt before it ends. */
+  setup: Promise<void> | undefined
 } = {
   limits: undefined,
   guidance: undefined,
@@ -424,6 +426,7 @@ const runtime: {
   turnIds: new Map(),
   okf: undefined,
   okfError: undefined,
+  setup: undefined,
 }
 
 async function setUpOkf($: EngineInterface): Promise<void> {
@@ -834,33 +837,40 @@ function historyResult(
   return historyTool($, name, e as Record<string, unknown>, agentId).catch((error: unknown) => `${name} failed: ${errorText(error)}`)
 }
 
+async function startSession($: EngineInterface): Promise<void> {
+  for (const tool of TOOLS) {
+    await $.tool.register({ ...tool, isDeferred: false })
+  }
+  runtime.remindTokens = parsePositive(await $.env.get('OKF_HANDOFF_REMIND_TOKENS'), DEFAULT_REMIND_TOKENS)
+  const margin = parsePositive(await $.env.get('OKF_HANDOFF_MARGIN_PERCENT'), DEFAULT_MARGIN_PERCENT)
+  runtime.marginPercent = margin < 100 ? margin : DEFAULT_MARGIN_PERCENT
+  await setUpOkf($)
+  if (runtime.okf === undefined) return
+  try {
+    const place = await handoffPlace($, true)
+    if (place !== undefined) await ensureOwner($, place, undefined)
+    const record = await sessionRecord($)
+    if (record.isResetPending === true) {
+      // A reset asked for by a process that exited before its turn ended is not carried over.
+      await saveRecord($, { ...record, isResetPending: false })
+    }
+  } catch (error) {
+    $.ui.toast(`okf handoff: the session note or record could not be initialized: ${errorText(error)}`)
+  }
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
-    for (const tool of TOOLS) {
-      await $.tool.register({ ...tool, isDeferred: false })
-    }
-    runtime.remindTokens = parsePositive(await $.env.get('OKF_HANDOFF_REMIND_TOKENS'), DEFAULT_REMIND_TOKENS)
-    const margin = parsePositive(await $.env.get('OKF_HANDOFF_MARGIN_PERCENT'), DEFAULT_MARGIN_PERCENT)
-    runtime.marginPercent = margin < 100 ? margin : DEFAULT_MARGIN_PERCENT
-    await setUpOkf($)
-    if (runtime.okf === undefined) return next(e)
-    try {
-      const place = await handoffPlace($, true)
-      if (place !== undefined) await ensureOwner($, place, undefined)
-      const record = await sessionRecord($)
-      if (record.isResetPending === true) {
-        // A reset asked for by a process that exited before its turn ended is not carried over.
-        await saveRecord($, { ...record, isResetPending: false })
-      }
-    } catch (error) {
-      $.ui.toast(`okf handoff: the session note or record could not be initialized: ${errorText(error)}`)
-    }
+    runtime.setup = startSession($)
+    await runtime.setup
 
     return next(e)
   })
 
   on('prompt.compose', async ($, e, next) => {
     const result = await next(e)
+    // Its failure is session.start's to report.
+    await runtime.setup?.catch(() => undefined)
     const text = await guidanceFor($).catch((error: unknown) => {
       $.ui.toast(`okf handoff: no handoff note this session: ${errorText(error)}`)
 
