@@ -30,7 +30,6 @@ import {
   NOTE_UPKEEP,
   notePath,
   noteText,
-  noteTitle,
   parseEdits,
   readNote,
   savedText,
@@ -670,9 +669,7 @@ async function callTool(server: Server, name: string, input: Record<string, unkn
   const { key, sessionSlug } = checkedNote(input)
   const locator: Locator = { kind: server.host, root: transcriptRoot(server.host), key, sessionId: sessionSlug }
 
-  return await runHistoryTool(name, nodeHost, locator, input, (sessionId, sessionKey) =>
-    noteTitle(server.store, noteConcept(`${HANDOFF_DIR}/${sessionKey}`, sessionId)),
-  )
+  return await runHistoryTool(name, nodeHost, locator, input, server.store)
 }
 
 async function mcpResponse(request: Record<string, unknown>, server: Server): Promise<unknown> {

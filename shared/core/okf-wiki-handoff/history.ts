@@ -1,5 +1,5 @@
-import { HANDOFF_DIR, clip, isRecord, projectKey, sessionSlug } from './common.ts'
-import { lineageIndex, utcMinute } from './notes.ts'
+import { HANDOFF_DIR, clip, isRecord, noteConcept, projectKey, sessionSlug } from './common.ts'
+import { lineageIndex, noteTitles, utcMinute } from './notes.ts'
 import type { Host, LineageIndex, Store } from './notes.ts'
 import { TOOL_INPUT_CHARS, TOOL_RESULT_CHARS, renderEntries, renderEntry } from './transcript.ts'
 import type { Detail } from './transcript.ts'
@@ -284,12 +284,23 @@ function firstPrompt(lines: readonly string[]): string | undefined {
   return undefined
 }
 
-export type TitleOf = (sessionId: string, key: string) => Promise<string>
+type TitleSource = Store | ((sessionId: string) => string)
+
+async function sessionTitles(source: TitleSource, shown: readonly Session[]) {
+  if (typeof source === 'function') return (session: Session) => source(session.id)
+
+  const concept = ({ key, id }: Session) => noteConcept(`${HANDOFF_DIR}/${key}`, id)
+  const ids = shown.filter(session => session.mainReadable).map(concept)
+  // Titles are optional; transcripts remain useful even if the bundle is unavailable.
+  const titles = await noteTitles(source, ids).catch(() => new Map<string, string>())
+
+  return (session: Session) => titles.get(concept(session)) ?? ''
+}
 
 export async function historyListText(
   host: Host,
   locator: Locator,
-  options: { session?: string; allProjects?: boolean; limit: number; titleOf: TitleOf },
+  options: { session?: string; allProjects?: boolean; limit: number; titles: TitleSource },
 ): Promise<string> {
   const mine = (session: Session) => (sameSession(session.id, locator.sessionId) ? ' (this session)' : '')
   const named = namedSession(locator, options)
@@ -325,11 +336,12 @@ Pass "session" as "${ALL_SESSIONS}" to list every session of this project.`
     return `${LIST_HEADER}: no transcript of ${scope === 'all' ? 'any project' : 'this project'} was found under ${locator.root}.`
   }
   const shown = sessions.slice(0, options.limit)
+  const titleOf = await sessionTitles(options.titles, shown)
   const parts: string[] = []
   for (const session of shown) {
     const lines = session.mainReadable ? (await host.lineCount(session.path)).toLocaleString('en-US') : '0 readable main-transcript'
     const windows = session.mainReadable ? (await windowStarts(host, locator.kind, session.path)).length : 0
-    const title = session.mainReadable ? await options.titleOf(session.id, session.key) : ''
+    const title = session.mainReadable ? titleOf(session) : ''
     const prompt = session.mainReadable ? firstPrompt(await host.readLines(session.path, 1, PREVIEW_LINES)) : undefined
     parts.push(
       [
@@ -570,14 +582,14 @@ export function runHistoryTool(
   host: Host,
   locator: Locator,
   input: Record<string, unknown>,
-  titleOf: TitleOf,
+  titles: TitleSource,
 ): Promise<string> {
   const limit = (fallback: number) => Math.min(countInput(input, 'limit') ?? fallback, MAX_RESULTS)
   const session = textInput(input, 'session')
   const allProjects = input.all_projects === true
   switch (name) {
     case 'history_list':
-      return historyListText(host, locator, { session, allProjects, limit: limit(DEFAULT_LIST_LIMIT), titleOf })
+      return historyListText(host, locator, { session, allProjects, limit: limit(DEFAULT_LIST_LIMIT), titles })
     case 'history_search':
       return historySearchText(host, locator, { query: textInput(input, 'query') ?? '', session, allProjects, limit: limit(DEFAULT_SEARCH_LIMIT) })
     case 'history_read':

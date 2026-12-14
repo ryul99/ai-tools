@@ -74,10 +74,11 @@ test('history ACL hides same-graph ancestors and siblings but lists other graphs
   const text = await historyListText(host, childLocator(), {
     session: 'all',
     limit: 20,
-    titleOf: async () => '',
+    titles: id => `Title of ${id}`,
   })
 
   assert.match(text, /`child`/)
+  assert.match(text, /note: Title of child/)
   assert.match(text, /`other-root`/)
   assert.match(text, /`other-child`/)
   assert.doesNotMatch(text, /`root`|`sibling`/)

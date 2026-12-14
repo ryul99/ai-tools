@@ -800,7 +800,7 @@ async function historyTool(
   }
   const index = await historyNoteIndex(state.place.store, state.place.folder, await $.session.id(), name, input)
   const locator = await transcriptLocator($, index, state.owner.lineage)
-  const titleOf = async (id: string) => index.titleOf(state.owner.lineage, id)
+  const titleOf = (id: string) => index.titleOf(state.owner.lineage, id)
 
   return runHistoryTool(name, engineHost($), locator, input, titleOf)
 }

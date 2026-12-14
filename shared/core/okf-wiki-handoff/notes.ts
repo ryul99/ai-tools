@@ -157,8 +157,18 @@ export async function readNote(store: Store, concept: string, checked?: Revision
   return { body: item.body, identity: revision(item).identity, title: metadataTitle(item.meta) }
 }
 
-export async function noteTitle(store: Store, concept: string): Promise<string> {
-  return metadataTitle((await get(store, concept, 'meta.title').catch(() => undefined))?.meta)
+export async function noteTitles(store: Store, concepts: readonly string[]): Promise<Map<string, string>> {
+  // A missing ID would fail the entire batch. Not every transcript has a note.
+  const requested = []
+  for (const id of new Set(concepts)) {
+    if (await store.host.exists(notePath(store, id))) requested.push({ id })
+  }
+  if (!requested.length) return new Map()
+
+  const input = JSON.stringify({ items: requested })
+  const rows = items(await okf(store, ['get', '--input', '-', '--fields', 'id,meta.title'], input))
+
+  return new Map(rows.map(({ id, meta }) => [id, metadataTitle(meta)]))
 }
 
 type NoteOptions = { title?: string; lineage?: HandoffLineage }

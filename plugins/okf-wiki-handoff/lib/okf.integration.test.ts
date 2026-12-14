@@ -7,6 +7,7 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { HANDOFF_TAG } from '../shared/core/okf-wiki-handoff/common.ts'
+import { runHistoryTool } from '../shared/core/okf-wiki-handoff/history.ts'
 import { rootLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
 import { noteText, readNoteMetadata, searchNotesText, writeNote } from '../shared/core/okf-wiki-handoff/notes.ts'
 import type { Store } from '../shared/core/okf-wiki-handoff/notes.ts'
@@ -74,6 +75,35 @@ test('reports no matches from the real CLI', async () => {
   const text = await searchNotesText(store, 'handoff/current', 'no-such-search-term', 20)
 
   assert.equal(text, 'No handoff note of this project matches "no-such-search-term".')
+})
+
+test('history lists titles across projects in one CLI call and skips missing notes', async () => {
+  const transcripts = join(store.root, 'transcripts')
+  const locator = { kind: 'claude', root: transcripts, key: 'empty', sessionId: 'a' } as const
+  for (const key of ['current', 'other', 'empty']) {
+    await mkdir(join(transcripts, key), { recursive: true })
+    await writeFile(join(transcripts, key, 'a.jsonl'), '{}\n')
+  }
+  await writeNote(store, 'handoff/other/a', { title: 'Other a', body: 'Another project' })
+  let calls = 0
+  const host = {
+    ...store.host,
+    okf: (...args: Parameters<typeof store.host.okf>) => {
+      calls++
+      return store.host.okf(...args)
+    },
+  }
+  const list = (input: Record<string, unknown>) => runHistoryTool('history_list', host, locator, input, { ...store, host })
+
+  assert.doesNotMatch(await list({ session: 'all' }), /note:/)
+  assert.equal(calls, 0)
+  const text = await list({ all_projects: true })
+  assert.match(text, /project: current\n  note: Current a/)
+  assert.match(text, /project: other\n  note: Other a/)
+  assert.doesNotMatch(text, /project: empty\n  note:/)
+  assert.equal(calls, 1)
+  await list({ session: 'a' })
+  assert.equal(calls, 1)
 })
 
 test('MCP creates, edits, replaces and finds a note in a temporary Claude bundle', async () => {

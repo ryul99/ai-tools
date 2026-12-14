@@ -537,7 +537,7 @@ export default function (pi: ExtensionAPI) {
         const principal = await establishLineage(ctx)
         const index = await historyNoteIndex(store, `${HANDOFF_DIR}/${piProjectKey(ctx.cwd)}`, ctx.sessionManager.getSessionId(), name, input, piSessionSlug)
 
-        return toolText(await runHistoryTool(name, host, locatorFor(ctx, index, principal, signal), input, async id => index.titleOf(principal, id)))
+        return toolText(await runHistoryTool(name, host, locatorFor(ctx, index, principal, signal), input, id => index.titleOf(principal, id)))
       },
     })
   }
