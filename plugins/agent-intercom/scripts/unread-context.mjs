@@ -36,7 +36,7 @@ function main() {
   for (const name of names) {
     if (!name.endsWith(".json")) continue;
     const session = readJson(join(home, "sessions", name));
-    if (session) sessions.push(session);
+    if (session && !session.endedAt && session.status !== "ended") sessions.push(session);
   }
 
   const session = findOwnSession(sessions, parentPids());

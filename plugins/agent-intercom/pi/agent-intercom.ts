@@ -18,6 +18,8 @@ interface SessionRecord {
   pid: number
   toolPid: number
   startedAt: string
+  endedAt?: string
+  status?: 'live' | 'ended'
 }
 
 interface MessageRecord {
@@ -84,7 +86,7 @@ function findOwnSession(home: string): SessionRecord | undefined {
   for (const name of names) {
     if (!name.endsWith('.json')) continue
     const session = readJson<SessionRecord>(join(home, 'sessions', name))
-    if (session) sessions.push(session)
+    if (session && !session.endedAt && session.status !== 'ended') sessions.push(session)
   }
   const parentOf = parentPids()
   const matches = sessions.filter(
@@ -139,7 +141,7 @@ export default function agentIntercom(pi: ExtensionAPI): void {
   // mcp.json entries win over this registration, so manual setups are safe.
   pi.registerMcpServer('agent-intercom', {
     command: 'npx',
-    args: ['--yes', 'github:ryul99/agent-intercom#v0.2.0'],
+    args: ['--yes', 'github:ryul99/agent-intercom#v0.3.0'],
     exposure: 'direct',
     description: '1:1 async messages between agent sessions on this machine',
   })

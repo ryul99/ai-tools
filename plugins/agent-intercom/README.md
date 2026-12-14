@@ -7,7 +7,7 @@ server and notifies agents of unread messages.
 ## Setup
 
 Follow the [installation guide](../../README.md#installation). Bundled MCP
-registrations use server `v0.2.0`.
+registrations use server `v0.3.0`.
 
 - **Pi:** registration is automatic; an existing `pi mcp add` entry takes
   precedence.
@@ -33,6 +33,9 @@ notifications remain available. Hook errors never block a prompt.
 
 Use `send`, `inbox`, `history`, `wait`, and `mark_read` to communicate;
 `set_label` names a session and `who` lists sessions.
+
+On startup, the server deletes messages sent at least 7 days ago, even if unread.
+It keeps ended sessions for 7 days or longer if a message still references them.
 
 Messages are stored in `~/.local/share/agent-intercom`. To relocate them, set
 `INTERCOM_HOME` to the same path for both the plugin and MCP server.

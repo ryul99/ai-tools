@@ -2,7 +2,7 @@
   "mcpServers": {
     "agent-intercom": {
       "command": "npx",
-      "args": ["--yes", "github:ryul99/agent-intercom#v0.2.0"]
+      "args": ["--yes", "github:ryul99/agent-intercom#v0.3.0"]
     }
   }
 }
