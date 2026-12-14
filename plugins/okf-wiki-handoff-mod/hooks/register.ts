@@ -30,7 +30,6 @@ import {
   editNote,
   ensureBundle,
   ensureNote,
-  forgetRevisions,
   noteText,
   ownedMetadata,
   ownedNote,
@@ -367,8 +366,7 @@ async function accessState(
   let concept = mainConcept
   let lineage = mainLineage
   if (agentId !== undefined) {
-    const main = await ensureNote(place.store, mainConcept, { lineage: mainLineage })
-    if (!main) throw new Error('The parent handoff note is missing.')
+    await ensureNote(place.store, mainConcept, { lineage: mainLineage })
     concept = agentNote(place, sessionId, agentId)
     lineage = childLineage(mainLineage, `${sessionId}:agent:${agentId}`, {
       kind: 'claude', session_id: sessionId, agent_id: agentId,
@@ -856,7 +854,7 @@ export const register: Register = on => {
   // A second instance of the same session must not advance this client's revision.
   const observations: NoteObservations = new Map()
   on('session.start', async ($, e, next) => {
-    forgetRevisions(observations)
+    observations.clear()
     runtime.setup = startSession($, observations)
     await runtime.setup
 

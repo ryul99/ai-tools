@@ -196,7 +196,7 @@ test('an edit on a newer revision requires a fresh read before replacement', asy
   assert.match(await a('handoff_read'), /Added by A and B$/)
 })
 
-test('MCP does not treat denied access as confirmation of deletion', {
+test('MCP reports denied access without forgetting the last read revision', {
   skip: process.platform === 'win32' || process.getuid?.() === 0,
 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'okf-mcp-'))
@@ -211,11 +211,11 @@ test('MCP does not treat denied access as confirmation of deletion', {
   } finally {
     await chmod(project, 0o700)
   }
-  await rm(join(project, 'session.md'))
-  await assert.rejects(call('handoff_write', { body: 'Stale' }), /handoff_read/)
+  await call('handoff_write', { body: 'Updated' })
+  assert.match(await call('handoff_read'), /Updated$/)
 })
 
-test('MCP requires a read after deletion before recreating a note', async t => {
+test('MCP writes a missing note without a prior read', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'okf-mcp-'))
   const file = join(dir, 'okf-handoff', 'handoff', 'project', 'session.md')
   const call = mcpClient(t, dir, 'claude')
@@ -223,9 +223,6 @@ test('MCP requires a read after deletion before recreating a note', async t => {
 
   await call('handoff_write', { body: 'Original' })
   await rm(file)
-  await assert.rejects(call('handoff_edit', { edits: [{ old_text: 'Original', new_text: 'Edited' }] }), /handoff_read/)
-  await assert.rejects(call('handoff_write', { body: 'Stale' }), /handoff_read/)
-  assert.match(await call('handoff_read'), /missing/)
   await call('handoff_write', { body: 'Recreated' })
   assert.match(await call('handoff_read'), /Recreated$/)
 })

@@ -358,7 +358,7 @@ describe('lineage lifecycle', () => {
     expect(own.body.trim()).toBe('Original state')
   })
 
-  test('turns and stale writes cannot recreate a deleted note', async ($, on) => {
+  test('a new turn initializes a missing note without a read', async ($, on) => {
     const { notes } = fakeHost(on)
     on('session.start', ($, e) => ({ cwd: e.cwd }))
     on('turn.start', ($, e) => ({ turnId: e.turnId }))
@@ -368,15 +368,7 @@ describe('lineage lifecycle', () => {
     notes.delete(own)
 
     await $.turn.start({ turnId: 'next', text: 'task' } as never)
-    const stale = await $.tool.call({ tool: WRITE_TOOL, body: 'Stale' } as never)
-    expect(stale.result).toContain('handoff_read')
-    const edit = await $.tool.call({ tool: EDIT_TOOL, edits: [{ old_text: 'Original', new_text: 'Edited' }] } as never)
-    expect(edit.result).toContain('handoff_read')
-    expect(notes.has(own)).toBe(false)
-    const read = await $.tool.call({ tool: READ_TOOL } as never)
-    expect(read.result).toContain('missing')
-    await $.turn.start({ turnId: 'another', text: 'task' } as never)
-    expect(notes.has(own)).toBe(false)
+    expect(notes.has(own)).toBe(true)
     await $.tool.call({ tool: WRITE_TOOL, body: 'Recreated' } as never)
     expect(notes.get(own)?.body.trim()).toBe('Recreated')
   })

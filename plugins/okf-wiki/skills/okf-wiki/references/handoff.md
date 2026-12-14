@@ -13,7 +13,7 @@ Handoffs live in their own bundle under the CLI's configuration directory, never
 
 Each note is `handoff/<project-key>/<slug>` with type `Handoff` and tag `autosave-handoff`; the slug is derived from the session ID. Child notes sit below their parent session concept. Inspect them with `--root` pointing at that bundle. Notes are rewritten by the session that owns them, so treat them as machine-owned.
 
-Use `handoff_read` before replacing an existing note. A hook or partial edit does not count as a read. If the note changes, reread it and merge your edits. If it disappears, confirm that with `handoff_read` before recreating it.
+Use `handoff_read` before replacing an existing note. A hook or partial edit does not count as a read. If the note changes, reread it and merge your edits.
 
 The standard MCP server checks revisions, not caller identity. Subagents must write only their own notes; the server does not enforce this rule.
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -99,17 +99,13 @@ test('Pi rejects stale replacements across instances of one session', () => with
   assert.match(await a.call('handoff_read'), /Updated plus A and B$/)
 }))
 
-test('Pi requires a read after deletion before recreating a note', () => withPiBundle(async directory => {
+test('Pi writes a missing note without a prior read', () => withPiBundle(async directory => {
   const session = agent('/project', 'session', join(directory, 'session.jsonl'))
   await session.start()
   await session.call('handoff_write', { body: 'Original' })
   const name = (await session.call('handoff_read')).split(' ')[0]
   const file = join(directory, 'okf-handoff', 'handoff', name + '.md')
   await rm(file)
-  await session.start()
-  await assert.rejects(session.call('handoff_edit', { edits: [{ old_text: 'Original', new_text: 'Edited' }] }), /handoff_read/)
-  await assert.rejects(session.call('handoff_write', { body: 'Stale' }), /handoff_read/)
-  assert.match(await session.call('handoff_read'), /missing/)
   await session.call('handoff_write', { body: 'Recreated' })
   assert.match(await session.call('handoff_read'), /Recreated$/)
 }))
@@ -122,11 +118,13 @@ test('Pi preserves the observed revision when the note path is inaccessible', {
   await session.call('handoff_write', { body: 'Original' })
   const project = (await session.call('handoff_read')).split('/')[0]
   const folder = join(directory, 'okf-handoff', 'handoff', project)
-  await rm(folder, { recursive: true })
+  await rename(folder, folder + '.saved')
   await writeFile(folder, 'Not a directory')
   await assert.rejects(session.call('handoff_read'), /ENOTDIR/)
   await rm(folder)
-  await assert.rejects(session.call('handoff_write', { body: 'Stale' }), /handoff_read/)
+  await rename(folder + '.saved', folder)
+  await session.call('handoff_write', { body: 'Updated' })
+  assert.match(await session.call('handoff_read'), /Updated$/)
 }))
 
 test('Pi returns the entire handoff note beyond the usual tool output limits', () => withPiBundle(async directory => {

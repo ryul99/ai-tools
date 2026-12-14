@@ -13,7 +13,7 @@ import { HISTORY_TOOLS, historyNoteIndex, runHistoryTool } from '../shared/core/
 import type { HistoryToolName, Locator } from '../shared/core/okf-wiki-handoff/history.ts'
 import { childLineage, rootLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
 import type { HandoffLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
-import { EDITS_PROPERTY, editNote, ensureNote, forgetRevisions, lineageIndex, MAX_SEARCH_RESULTS, NOTE_CONTENT, NOTE_UPKEEP, noteText, ownedNote, ownNoteText, parseEdits, readNoteMetadata, savedText, searchNotesText, writeNote } from '../shared/core/okf-wiki-handoff/notes.ts'
+import { EDITS_PROPERTY, editNote, ensureNote, lineageIndex, MAX_SEARCH_RESULTS, NOTE_CONTENT, NOTE_UPKEEP, noteText, ownedNote, ownNoteText, parseEdits, readNoteMetadata, savedText, searchNotesText, writeNote } from '../shared/core/okf-wiki-handoff/notes.ts'
 import type { LineageIndex, NoteObservations, Store } from '../shared/core/okf-wiki-handoff/notes.ts'
 import { locateOkf, OKF_MIN_VERSION, OKF_SOURCE } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
 import type { OkfCommand } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
@@ -273,7 +273,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.on('session_start', async (_event, ctx) => {
-    forgetRevisions(observations)
+    observations.clear()
     currentLineage = undefined
     okf = undefined
     okfError = MISSING_OKF
@@ -313,7 +313,7 @@ export default function (pi: ExtensionAPI) {
     childExtensionRegistration = undefined
   })
   pi.on('session_tree', () => {
-    forgetRevisions(observations)
+    observations.clear()
     currentLineage = undefined
     maintenanceContext = undefined
     startWindow()
