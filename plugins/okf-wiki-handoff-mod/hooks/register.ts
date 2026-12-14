@@ -38,7 +38,7 @@ import {
   writeNote,
 } from '../shared/core/okf-wiki-handoff/notes.ts'
 import type { DirEntry, Host, LineageIndex, NoteMetadata, Store } from '../shared/core/okf-wiki-handoff/notes.ts'
-import { ensureOkf, okfFolder } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
+import { ensureOkf, okfFailure, okfFolder } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
 import {
   CONTINUE_PROMPT,
   PLUGIN,
@@ -202,9 +202,7 @@ function engineHost($: EngineInterface): Host {
         throw new Error(runtime.okfError ?? 'okf is not available; restart the host after installing it.')
       }
       const ran = await $.process.run([runtime.okf, '--format', 'json', ...args], { stdin, timeoutMs: OKF_TIMEOUT_MS })
-      if (ran.exitCode !== 0) {
-        throw new Error(`okf ${args.join(' ')} failed: ${ran.stderr.trim() || `exit ${ran.exitCode}`}`)
-      }
+      if (ran.exitCode !== 0) throw okfFailure(args, ran)
 
       return ran.stdout.trim() === '' ? undefined : JSON.parse(ran.stdout)
     },

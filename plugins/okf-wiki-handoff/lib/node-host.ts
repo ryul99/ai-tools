@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
 import type { DirEntry, Host } from '../shared/core/okf-wiki-handoff/notes.ts'
-import { locateOkf } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
+import { locateOkf, okfFailure } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
 import type { OkfCommand } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
 
 const OKF_TIMEOUT_MS = 30_000
@@ -80,11 +80,7 @@ export function createNodeHost(getOkf: () => Promise<OkfCommand | undefined> = (
         cwd: root !== undefined && (await isDirectory(root)) ? root : undefined,
         stdin,
       })
-      if (ran.exitCode !== 0) {
-        const detail = ran.stderr.trim() || ran.stdout.trim() || `exit ${ran.exitCode}`
-        const command = args.slice(rootIndex === -1 ? 0 : 2, (rootIndex === -1 ? 0 : 2) + 2).join(' ')
-        throw new Error(`okf ${command} failed: ${detail}`)
-      }
+      if (ran.exitCode !== 0) throw okfFailure(args, ran)
       if (ran.stdout.trim() === '') {
         return undefined
       }

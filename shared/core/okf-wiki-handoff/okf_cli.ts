@@ -29,6 +29,25 @@ export async function withOkfSlot<T>(run: () => Promise<T>): Promise<T> {
 
 export type Run = (argv: readonly string[], timeoutMs: number) => Promise<{ exitCode: number; stdout: string; stderr: string }>
 
+export function okfFailure(args: readonly string[], result: Awaited<ReturnType<Run>>): Error {
+  const start = args[0] === '--root' ? 2 : 0
+  const command = args.slice(start, start + 2).join(' ')
+  const detail = result.stderr.trim() || result.stdout.trim() || `exit ${result.exitCode}`
+  try {
+    if (JSON.parse(result.stderr)?.error?.code === 'IDENTITY_MISMATCH') {
+      const action = args[start] === 'get'
+        ? 'Retry the read or search.'
+        : 'Use handoff_read and merge your changes before retrying.'
+
+      return new Error(`IDENTITY_MISMATCH: The note changed. ${action}`)
+    }
+  } catch {
+    // Process errors can be plain text.
+  }
+
+  return new Error(`okf ${command} failed: ${detail}`)
+}
+
 export type OkfCommand = { path: string; isOnPath: boolean }
 
 export type OkfSetup = (OkfCommand & { isInstalled: boolean }) | { error: string }

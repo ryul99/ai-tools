@@ -569,7 +569,7 @@ const TOOLS = [
   {
     name: 'handoff_write',
     description:
-      "Replace the whole content of your okf-wiki-handoff note, creating it when it does not exist. It is the only way to set the note's title.",
+      'Create or replace your whole note and optionally set its title. For existing notes, use handoff_read first and merge changes.',
     inputSchema: withNote({ body: { type: 'string', description: 'The whole note in Markdown.' }, title: TITLE_PROPERTY }, ['body']),
   },
   {
@@ -715,7 +715,7 @@ async function mcpResponse(request: Record<string, unknown>, server: Server): Pr
 }
 
 async function runMcp(host: 'claude' | 'codex'): Promise<void> {
-  const server: Server = { store: storeAt(bundleRoot(host)), host }
+  const server: Server = { store: { ...storeAt(bundleRoot(host)), observedIdentities: new Map() }, host }
   for await (const line of createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY })) {
     if (line.trim() === '') {
       continue

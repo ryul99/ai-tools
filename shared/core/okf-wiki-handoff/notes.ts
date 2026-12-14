@@ -26,7 +26,13 @@ export type Host = {
   grep: (path: string, needle: string, limit: number) => Promise<{ number: number; text: string }[]>
 }
 
-export type Store = { host: Host; root: string; generatedBy: string }
+export type Store = {
+  host: Host
+  root: string
+  generatedBy: string
+  /** Revisions seen by this MCP server, never inferred from a hook or search. */
+  observedIdentities?: Map<string, string>
+}
 
 export const NOTE_CONTENT =
   'The note has no fixed layout. Write what you need to pick the task up with nothing else: the goal and what finished looks like, the state of the work including what is uncommitted or waiting on the person, the person\'s rules in their own wording, the decisions made, and the next steps. Record only what the conversation shows; keep names, numbers and error messages exact; leave out what your instructions already say.'
@@ -173,13 +179,24 @@ export async function noteTitles(store: Store, concepts: readonly string[]): Pro
 
 type NoteOptions = { title?: string; lineage?: HandoffLineage }
 
+function rememberWrite(store: Store, concept: string, result: unknown): void {
+  if (!store.observedIdentities) return
+  // A separate get could pick up another writer's revision.
+  if (!isRecord(result) || result.id !== concept || typeof result.identity !== 'string' || !result.identity) {
+    store.observedIdentities.delete(concept)
+    throw new Error('Cannot confirm the saved revision. Use handoff_read before retrying.')
+  }
+  store.observedIdentities.set(concept, result.identity)
+}
+
 async function createNote(store: Store, concept: string, options: NoteOptions, body = ''): Promise<void> {
   await ensureBundle(store)
   const set = options.lineage ? { [LINEAGE_META_KEY]: options.lineage } : {}
-  await okf(store, [
+  const result = await okf(store, [
     'create', concept, '--type', HANDOFF_TYPE, '--tag', HANDOFF_TAG, '--generated-by', store.generatedBy,
     '--title', options.title ?? `Handoff ${new Date().toISOString().slice(0, 10)}`, '--input', '-',
   ], JSON.stringify({ set, body }))
+  rememberWrite(store, concept, result)
 }
 
 export async function ensureLineage(store: Store, concept: string, expected: HandoffLineage): Promise<NoteMetadata> {
@@ -214,24 +231,28 @@ export async function writeNote(
 ): Promise<number> {
   const text = options.body.trim()
   const body = text === '' ? '' : `${text}\n`
-  let current: Revision
+  const observed = store.observedIdentities?.get(concept)
+  let identity: string
   if (options.checked) {
     if (options.checked.id !== concept || !options.lineage || !sameLineage(options.checked.lineage, options.lineage)) {
       throw new Error('This session does not own its handoff note.')
     }
-    current = options.checked
+    identity = options.checked.identity
   } else if (!(await store.host.exists(notePath(store, concept)))) {
+    if (observed) throw new Error('The note was deleted. Use handoff_read before recreating it.')
     await createNote(store, concept, options, body)
 
     return text.length
+  } else if (options.lineage) {
+    identity = (await ensureLineage(store, concept, options.lineage)).identity
   } else {
-    current = options.lineage
-      ? await ensureLineage(store, concept, options.lineage)
-      : revision(await get(store, concept, 'meta.title'))
+    if (!observed) throw new Error('Use handoff_read before replacing an existing note.')
+    identity = observed
   }
-  await okf(store, ['update', concept, '--input', '-'], JSON.stringify({
-    set: { title: options.title }, body, if_match: current.identity,
+  const result = await okf(store, ['update', concept, '--input', '-'], JSON.stringify({
+    set: { title: options.title }, body, if_match: identity,
   }))
+  rememberWrite(store, concept, result)
 
   return text.length
 }
@@ -307,7 +328,13 @@ export async function editNote(store: Store, concept: string, edits: readonly No
   if (text === '') {
     throw new Error('The edits would leave the note blank; write the whole note instead.')
   }
-  await okf(store, ['update', concept, '--body-file', '-', '--if-match', current.identity], `${text}\n`)
+  const result = await okf(store, ['update', concept, '--body-file', '-', '--if-match', current.identity], `${text}\n`)
+  // An exact edit does not mean the caller saw the rest of the note.
+  if (store.observedIdentities?.get(concept) === current.identity) {
+    rememberWrite(store, concept, result)
+  } else {
+    store.observedIdentities?.delete(concept)
+  }
 
   return text.length
 }
@@ -331,8 +358,10 @@ export async function noteText(store: Store, concept: string, principal?: Handof
   }
   const note = await readNote(store, concept, target)
   if (note === undefined) {
+    store.observedIdentities?.delete(concept)
     return `${noteName(concept)} has not been written yet.`
   }
+  store.observedIdentities?.set(concept, note.identity)
   const title = target ? metadataTitle(target.metadata) : note.title ?? ''
   const heading = title === '' ? noteName(concept) : `${noteName(concept)} (${title})`
 

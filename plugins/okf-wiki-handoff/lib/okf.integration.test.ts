@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 import { after, before, test } from 'node:test'
+import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { HANDOFF_TAG } from '../shared/core/okf-wiki-handoff/common.ts'
@@ -106,32 +109,91 @@ test('history lists titles across projects in one CLI call and skips missing not
   assert.equal(calls, 1)
 })
 
-test('MCP creates, edits, replaces and finds a note in a temporary Claude bundle', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'okf-mcp-'))
-  try {
-    const requests = [
-      ['handoff_write', { title: 'Original', body: 'First state' }],
-      ['handoff_edit', { edits: [{ old_text: 'First', new_text: 'Second' }] }],
-      ['handoff_read', {}],
-      ['handoff_write', { title: 'Revised', body: 'Final state' }],
-      ['handoff_search', { query: 'Final' }],
-    ] as const
-    const input = requests.map(([name, params], id) => JSON.stringify({
-      jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: { note: 'project/session', ...params } },
-    })).join('\n')
-    const script = fileURLToPath(new URL('../scripts/okf_handoff.ts', import.meta.url))
-    const child = spawnSync(process.execPath, [script, 'mcp', '--host', 'claude'], {
-      env: { ...process.env, CLAUDE_CONFIG_DIR: dir }, input, encoding: 'utf8', timeout: 30_000,
-    })
-    assert.equal(child.status, 0, child.stderr)
-    const responses = child.stdout.trim().split('\n').map(line => JSON.parse(line).result)
-    assert.equal(responses.length, requests.length)
-    for (const result of responses) assert.ok(!result.isError, result.content[0].text)
-    assert.match(responses[2].content[0].text, /Original\)\n\nSecond state/)
-    assert.match(responses[4].content[0].text, /Revised[\s\S]*Final state/)
-  } finally {
-    await rm(dir, { recursive: true, force: true })
+function mcpClient(t: TestContext, dir: string, host: 'claude' | 'codex') {
+  const script = fileURLToPath(new URL('../scripts/okf_handoff.ts', import.meta.url))
+  const child = spawn(process.execPath, [script, 'mcp', '--host', host], {
+    env: { ...process.env, CLAUDE_CONFIG_DIR: dir, CODEX_HOME: dir },
+    timeout: 30_000,
+  })
+  const closed = once(child, 'close')
+  t.after(async () => {
+    child.stdin.end()
+    await closed
+  })
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+  let id = 0
+
+  return async (name: string, args: Record<string, unknown> = {}): Promise<string> => {
+    const params = { name, arguments: { note: 'project/session', ...args } }
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params }) + '\n')
+    const line = await lines.next()
+    assert.ok(!line.done, 'MCP closed before responding')
+    const { result } = JSON.parse(line.value)
+    const text = result.content[0].text
+    if (result.isError) throw new Error(text)
+
+    return text
   }
+}
+
+async function mcpClients(t: TestContext, ...hosts: ('claude' | 'codex')[]) {
+  const dir = await mkdtemp(join(tmpdir(), 'okf-mcp-'))
+  const clients = hosts.map(host => mcpClient(t, dir, host))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+
+  return clients
+}
+
+test('MCP remembers its own creates, edits and replacements', async t => {
+  const [call] = await mcpClients(t, 'claude')
+
+  await call('handoff_write', { title: 'Original', body: 'First state' })
+  await call('handoff_write', { body: 'First draft' })
+  await call('handoff_edit', { edits: [{ old_text: 'First', new_text: 'Second' }] })
+  assert.match(await call('handoff_search', { query: 'Second' }), /Second draft/)
+  await call('handoff_write', { body: 'Second state' })
+  assert.match(await call('handoff_read'), /Original\)\n\nSecond state/)
+  await call('handoff_write', { title: 'Revised', body: 'Final state' })
+  assert.match(await call('handoff_search', { query: 'Final' }), /Revised[\s\S]*Final state/)
+})
+
+test('MCP requires a known revision and rejects stale replacements until a fresh read', async t => {
+  const [a, b] = await mcpClients(t, 'claude', 'codex')
+
+  await a('handoff_write', { body: 'Original' })
+  await assert.rejects(b('handoff_write', { body: 'Blind replacement' }), /handoff_read/)
+  assert.match(await b('handoff_read'), /Original$/)
+  await a('handoff_write', { body: 'Original plus A' })
+  await b('handoff_write', { note: 'project/other', body: 'Independent' })
+  for (const body of ['Stale', 'Blind retry']) {
+    await assert.rejects(b('handoff_write', { body }), /IDENTITY_MISMATCH.*handoff_read/)
+  }
+  assert.match(await b('handoff_read'), /Original plus A$/)
+  await b('handoff_write', { body: 'Original plus A and B' })
+  assert.match(await a('handoff_read'), /Original plus A and B$/)
+})
+
+test('snippets and exact edits cannot authorize replacing an unseen note', async t => {
+  const [a, b] = await mcpClients(t, 'claude', 'claude')
+
+  await a('handoff_write', { body: 'First line\nOther work' })
+  assert.match(await b('handoff_search', { query: 'First' }), /First line/)
+  await b('handoff_edit', { edits: [{ old_text: 'First', new_text: 'Updated' }] })
+  await assert.rejects(b('handoff_write', { body: 'Missing other work' }), /handoff_read/)
+  assert.match(await a('handoff_read'), /Updated line\nOther work$/)
+})
+
+test('an edit on a newer revision requires a fresh read before replacement', async t => {
+  const [a, b] = await mcpClients(t, 'claude', 'claude')
+
+  await a('handoff_write', { body: 'First line' })
+  assert.match(await b('handoff_read'), /First line$/)
+  await a('handoff_write', { body: 'First line\nAdded by A' })
+  await b('handoff_edit', { edits: [{ old_text: 'First', new_text: 'Updated' }] })
+  await assert.rejects(b('handoff_write', { body: 'Updated line' }), /handoff_read/)
+  assert.match(await b('handoff_read'), /Updated line\nAdded by A$/)
+  await b('handoff_write', { body: 'Updated line\nAdded by A and B' })
+  assert.match(await a('handoff_read'), /Added by A and B$/)
 })
 
 test('a stale permission check cannot expose or replace a later revision', async () => {
@@ -141,7 +203,7 @@ test('a stale permission check cannot expose or replace a later revision', async
   const checked = await readNoteMetadata(store, concept)
   assert.ok(checked)
   await writeNote(store, concept, { body: 'After', lineage })
-  await assert.rejects(noteText(store, concept, lineage, checked), /IDENTITY_MISMATCH/)
-  await assert.rejects(writeNote(store, concept, { body: 'Lost update', lineage, checked }), /IDENTITY_MISMATCH/)
+  await assert.rejects(noteText(store, concept, lineage, checked), /IDENTITY_MISMATCH.*[Rr]etry/)
+  await assert.rejects(writeNote(store, concept, { body: 'Lost update', lineage, checked }), /IDENTITY_MISMATCH.*handoff_read.*merge/)
   assert.match(await noteText(store, concept, lineage), /After/)
 })
