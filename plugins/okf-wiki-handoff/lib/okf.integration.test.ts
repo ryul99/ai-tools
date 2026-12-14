@@ -196,6 +196,21 @@ test('an edit on a newer revision requires a fresh read before replacement', asy
   assert.match(await a('handoff_read'), /Added by A and B$/)
 })
 
+test('MCP requires a read after deletion before recreating a note', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'okf-mcp-'))
+  const file = join(dir, 'okf-handoff', 'handoff', 'project', 'session.md')
+  const call = mcpClient(t, dir, 'claude')
+  t.after(() => rm(dir, { recursive: true, force: true }))
+
+  await call('handoff_write', { body: 'Original' })
+  await rm(file)
+  await assert.rejects(call('handoff_edit', { edits: [{ old_text: 'Original', new_text: 'Edited' }] }), /handoff_read/)
+  await assert.rejects(call('handoff_write', { body: 'Stale' }), /handoff_read/)
+  assert.match(await call('handoff_read'), /missing/)
+  await call('handoff_write', { body: 'Recreated' })
+  assert.match(await call('handoff_read'), /Recreated$/)
+})
+
 test('a stale permission check cannot expose or replace a later revision', async () => {
   const concept = 'handoff/guard/session'
   const lineage = rootLineage('pi', 'session')

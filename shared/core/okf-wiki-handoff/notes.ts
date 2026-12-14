@@ -26,12 +26,19 @@ export type Host = {
   grep: (path: string, needle: string, limit: number) => Promise<{ number: number; text: string }[]>
 }
 
+export type NoteObservations = Map<string, { identity: string } | 'unread' | 'missing'>
+
+export function forgetRevisions(observations: NoteObservations): void {
+  // A new context must reread existing notes, but must not recreate deleted ones.
+  for (const concept of observations.keys()) observations.set(concept, 'unread')
+}
+
 export type Store = {
   host: Host
   root: string
   generatedBy: string
-  /** Revisions this client has read in full or saved. */
-  observedIdentities?: Map<string, string>
+  /** Only an explicit read can acknowledge deletion. */
+  observations?: NoteObservations
 }
 
 export const NOTE_CONTENT =
@@ -179,14 +186,16 @@ export async function noteTitles(store: Store, concepts: readonly string[]): Pro
 
 type NoteOptions = { title?: string; lineage?: HandoffLineage }
 
+const DELETED_NOTE = 'The note was deleted. Use handoff_read before recreating it.'
+
 function rememberWrite(store: Store, concept: string, result: unknown): void {
-  if (!store.observedIdentities) return
+  if (!store.observations) return
   // A separate get could pick up another writer's revision.
   if (!isRecord(result) || result.id !== concept || typeof result.identity !== 'string' || !result.identity) {
-    store.observedIdentities.delete(concept)
+    store.observations.set(concept, 'unread')
     throw new Error('Cannot confirm the saved revision. Use handoff_read before retrying.')
   }
-  store.observedIdentities.set(concept, result.identity)
+  store.observations.set(concept, { identity: result.identity })
 }
 
 async function createNote(store: Store, concept: string, options: NoteOptions, body = ''): Promise<void> {
@@ -218,10 +227,15 @@ export async function ensureLineage(store: Store, concept: string, expected: Han
   return target
 }
 
-export async function ensureNote(store: Store, concept: string, options: NoteOptions & { lineage: HandoffLineage }): Promise<NoteMetadata> {
-  if (!(await store.host.exists(notePath(store, concept)))) await createNote(store, concept, options)
+export async function ensureNote(store: Store, concept: string, options: NoteOptions & { lineage: HandoffLineage }): Promise<NoteMetadata | undefined> {
+  if (!(await store.host.exists(notePath(store, concept)))) {
+    if (store.observations?.has(concept)) return undefined
+    await createNote(store, concept, options)
+  }
+  const target = await ensureLineage(store, concept, options.lineage)
+  if (typeof store.observations?.get(concept) !== 'object') store.observations?.set(concept, 'unread')
 
-  return ensureLineage(store, concept, options.lineage)
+  return target
 }
 
 export async function writeNote(
@@ -231,7 +245,7 @@ export async function writeNote(
 ): Promise<number> {
   const text = options.body.trim()
   const body = text === '' ? '' : `${text}\n`
-  const observed = store.observedIdentities?.get(concept)
+  const observed = store.observations?.get(concept)
   let identity: string
   if (options.checked) {
     if (options.checked.id !== concept || !options.lineage || !sameLineage(options.checked.lineage, options.lineage)) {
@@ -239,7 +253,7 @@ export async function writeNote(
     }
     identity = options.checked.identity
   } else if (!(await store.host.exists(notePath(store, concept)))) {
-    if (observed) throw new Error('The note was deleted. Use handoff_read before recreating it.')
+    if (observed && observed !== 'missing') throw new Error(DELETED_NOTE)
     await createNote(store, concept, options, body)
 
     return text.length
@@ -250,8 +264,11 @@ export async function writeNote(
         throw new Error(`${noteName(concept)} belongs to a different handoff lineage.`)
       }
     }
-    if (!observed) throw new Error('Use handoff_read before replacing an existing note.')
-    identity = observed
+    if (typeof observed !== 'object') {
+      store.observations?.set(concept, 'unread')
+      throw new Error('Use handoff_read before replacing an existing note.')
+    }
+    identity = observed.identity
   }
   const result = await okf(store, ['update', concept, '--input', '-'], JSON.stringify({
     set: { title: options.title }, body, if_match: identity,
@@ -323,21 +340,25 @@ export function applyEdits(body: string, edits: readonly NoteEdit[]): string {
   return text + body.slice(at)
 }
 
-export async function editNote(store: Store, concept: string, edits: readonly NoteEdit[], checked?: NoteMetadata): Promise<number> {
-  const current = await readNote(store, concept, checked)
-  if (current === undefined) {
+export async function editNote(store: Store, concept: string, edits: readonly NoteEdit[], lineage?: HandoffLineage): Promise<number> {
+  const observed = store.observations?.get(concept)
+  if (!(await store.host.exists(notePath(store, concept)))) {
+    if (observed && observed !== 'missing') throw new Error(DELETED_NOTE)
     throw new Error(`${noteName(concept)} has not been written yet; write the whole note first.`)
   }
+  const checked = lineage ? await ownedMetadata(store, concept, lineage) : undefined
+  const current = await readNote(store, concept, checked)
+  if (!current) throw new Error(DELETED_NOTE)
   const text = applyEdits(current.body, edits).trim()
   if (text === '') {
     throw new Error('The edits would leave the note blank; write the whole note instead.')
   }
   const result = await okf(store, ['update', concept, '--body-file', '-', '--if-match', current.identity], `${text}\n`)
   // An exact edit does not mean the caller saw the rest of the note.
-  if (store.observedIdentities?.get(concept) === current.identity) {
+  if (typeof observed === 'object' && observed.identity === current.identity) {
     rememberWrite(store, concept, result)
   } else {
-    store.observedIdentities?.delete(concept)
+    store.observations?.set(concept, 'unread')
   }
 
   return text.length
@@ -352,6 +373,34 @@ export function utcMinute(ms: number): string {
   return `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`
 }
 
+function missingNoteText(store: Store, concept: string): string {
+  const known = store.observations?.has(concept)
+  store.observations?.set(concept, 'missing')
+
+  return known ? `${noteName(concept)} is missing. Use handoff_write to recreate it.` : `${noteName(concept)} has not been written yet.`
+}
+
+export async function ownedMetadata(store: Store, concept: string, lineage: HandoffLineage) {
+  const checked = await readNoteMetadata(store, concept)
+  if (!checked || !sameLineage(lineage, checked.lineage)) throw new Error('This session does not own its handoff note.')
+
+  return checked
+}
+
+export async function ownedNote(store: Store, concept: string, lineage: HandoffLineage) {
+  const checked = await ownedMetadata(store, concept, lineage)
+  const note = await readNote(store, concept, checked)
+  if (!note) throw new Error('The handoff note was deleted.')
+
+  return { checked, body: note.body.trim() }
+}
+
+export async function ownNoteText(store: Store, concept: string, lineage: HandoffLineage) {
+  if (!(await store.host.exists(notePath(store, concept)))) return missingNoteText(store, concept)
+
+  return noteText(store, concept, lineage, await ownedMetadata(store, concept, lineage))
+}
+
 export async function noteText(store: Store, concept: string, principal?: HandoffLineage, own?: NoteMetadata): Promise<string> {
   let target: NoteMetadata | undefined
   if (principal !== undefined) {
@@ -362,11 +411,11 @@ export async function noteText(store: Store, concept: string, principal?: Handof
   }
   const note = await readNote(store, concept, target)
   if (note === undefined) {
-    store.observedIdentities?.delete(concept)
-    return `${noteName(concept)} has not been written yet.`
+    if (principal && !own) throw new Error('That handoff note is not readable from this session.')
+    return missingNoteText(store, concept)
   }
   if (!principal || (target && sameLineage(principal, target.lineage))) {
-    store.observedIdentities?.set(concept, note.identity)
+    store.observations?.set(concept, { identity: note.identity })
   }
   const title = target ? metadataTitle(target.metadata) : note.title ?? ''
   const heading = title === '' ? noteName(concept) : `${noteName(concept)} (${title})`

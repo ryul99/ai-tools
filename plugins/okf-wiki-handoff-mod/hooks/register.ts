@@ -19,7 +19,7 @@ import {
   parsePositive,
   projectKey,
 } from '../shared/core/okf-wiki-handoff/common.ts'
-import { canWriteLineage, childLineage, rootLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
+import { childLineage, rootLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
 import type { HandoffLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
 import { HISTORY_TOOLS, claudeAgentTranscript, historyNoteIndex, runHistoryTool } from '../shared/core/okf-wiki-handoff/history.ts'
 import type { HistoryToolName, Locator } from '../shared/core/okf-wiki-handoff/history.ts'
@@ -30,14 +30,17 @@ import {
   editNote,
   ensureBundle,
   ensureNote,
+  forgetRevisions,
   noteText,
+  ownedMetadata,
+  ownedNote,
+  ownNoteText,
   parseEdits,
-  readNote,
   savedText,
   searchNotesText,
   writeNote,
 } from '../shared/core/okf-wiki-handoff/notes.ts'
-import type { DirEntry, Host, LineageIndex, NoteMetadata, Store } from '../shared/core/okf-wiki-handoff/notes.ts'
+import type { DirEntry, Host, LineageIndex, NoteObservations, Store } from '../shared/core/okf-wiki-handoff/notes.ts'
 import { ensureOkf, okfFailure, okfFolder } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
 import {
   CONTINUE_PROMPT,
@@ -94,8 +97,6 @@ type SessionRecord = HandoffRecord
 type AgentRecord = HandoffRecord
 
 type Owner = {
-  checked: NoteMetadata
-  agentId: string | undefined
   concept: string
   lineage: HandoffLineage
 }
@@ -162,7 +163,7 @@ const TOOLS = [
   {
     name: TOOL.write,
     description:
-      "Replace the whole of this session's handoff note, creating it when it does not exist. It is the only way to set the note's title.",
+      'Replace your whole note and optionally set its title. Use handoff_read first if you have not read or saved it.',
     inputSchema: WRITE_SCHEMA,
   },
   {
@@ -351,35 +352,32 @@ async function ownerTokens($: EngineInterface, agentId: string | undefined): Pro
   return context.tokens
 }
 
-async function ensureOwner($: EngineInterface, place: Place, agentId: string | undefined): Promise<Owner> {
-  const sessionId = await $.session.id()
-  const mainConcept = noteConcept(place.folder, sessionId)
-  const mainLineage = rootLineage('claude', sessionId, { kind: 'claude', session_id: sessionId })
-  const main = await ensureNote(place.store, mainConcept, { lineage: mainLineage })
-  if (agentId === undefined) {
-    return { checked: main, agentId, concept: mainConcept, lineage: mainLineage }
-  }
-  const concept = agentNote(place, sessionId, agentId)
-  const lineage = childLineage(mainLineage, `${sessionId}:agent:${agentId}`, {
-    kind: 'claude',
-    session_id: sessionId,
-    agent_id: agentId,
-  })
-  const checked = await ensureNote(place.store, concept, { lineage })
-
-  return { checked, agentId, concept, lineage }
-}
-
 async function accessState(
   $: EngineInterface,
+  observations: NoteObservations,
   agentId: string | undefined,
-  isCreating: boolean,
+  mode: 'initialize' | 'inspect' | 'read' | 'write',
 ): Promise<{ place: Place; owner: Owner } | undefined> {
-  const place = await handoffPlace($, isCreating)
-  if (place === undefined) return undefined
-  const owner = await ensureOwner($, place, agentId)
+  const place = await handoffPlace($, mode === 'initialize' || mode === 'write')
+  if (!place) return undefined
+  place.store.observations = observations
+  const sessionId = await $.session.id()
+  const mainConcept = noteConcept(place.folder, sessionId)
+  const mainLineage = rootLineage('claude', sessionId)
+  let concept = mainConcept
+  let lineage = mainLineage
+  if (agentId !== undefined) {
+    const main = await ensureNote(place.store, mainConcept, { lineage: mainLineage })
+    if (!main) throw new Error('The parent handoff note is missing.')
+    concept = agentNote(place, sessionId, agentId)
+    lineage = childLineage(mainLineage, `${sessionId}:agent:${agentId}`, {
+      kind: 'claude', session_id: sessionId, agent_id: agentId,
+    })
+  }
+  if (mode === 'initialize') await ensureNote(place.store, concept, { lineage })
+  if (mode === 'inspect') await ownedMetadata(place.store, concept, lineage)
 
-  return { place, owner }
+  return { place, owner: { concept, lineage } }
 }
 
 /**
@@ -483,15 +481,12 @@ async function refreshLimits($: EngineInterface): Promise<Limits> {
  * resolve the note by: `session.start` does not fire on `/clear`, and its id
  * can differ from the transcript's after a reload.
  */
-async function guidanceFor($: EngineInterface): Promise<string | undefined> {
+async function guidanceFor($: EngineInterface, observations: NoteObservations): Promise<string | undefined> {
   const sessionId = await $.session.id()
   if (runtime.guidance?.sessionId !== sessionId) {
-    const place = await handoffPlace($, true)
-    if (place === undefined) {
-      return undefined
-    }
-    const owner = await ensureOwner($, place, undefined)
-    const text = guidanceSection({ note: noteName(owner.concept) })
+    const state = await accessState($, observations, undefined, 'initialize')
+    if (!state) return undefined
+    const text = guidanceSection({ note: noteName(state.owner.concept) })
     runtime.guidance = { sessionId, text }
   }
 
@@ -578,17 +573,17 @@ async function dueAgentReminder($: EngineInterface, agentId: string): Promise<st
 
 async function replaceWithHandoff(
   $: EngineInterface,
+  observations: NoteObservations,
   e: SessionCompactInput,
   options: { isReset: boolean; agentId: string | undefined },
 ): Promise<SessionCompactResult> {
-  const state = await accessState($, options.agentId, true)
+  const state = await accessState($, observations, options.agentId, 'read')
   if (state === undefined) {
     throw new Error('the handoff bundle could not be created')
   }
   const { place, owner } = state
   const record = await ownerRecord($, options.agentId)
-  const note = await readNote(place.store, owner.concept, owner.checked)
-  const current = note === undefined ? '' : note.body.trim()
+  const { checked, body: current } = await ownedNote(place.store, owner.concept, owner.lineage)
   const tokens = await ownerTokens($, options.agentId)
   const since =
     tokens !== undefined && record.noteTokens !== undefined
@@ -615,7 +610,15 @@ async function replaceWithHandoff(
     }
   }
 
-  await writeNote(place.store, owner.concept, { title, body: handoff, lineage: owner.lineage, checked: owner.checked })
+  try {
+    await writeNote(place.store, owner.concept, { title, body: handoff, lineage: owner.lineage, checked })
+  } catch (error) {
+    const latest = await ownedNote(place.store, owner.concept, owner.lineage)
+    if (!latest.body || latest.checked.identity === checked.identity) throw error
+    handoff = latest.body
+    title = undefined
+    $.ui.toast('okf handoff: the note changed during compaction; using the latest saved note')
+  }
   const window = (record.window ?? 1) + 1
   await saveOwnerRecord($, options.agentId, {
     writes: (record.writes ?? 0) + (title === undefined ? 0 : 1),
@@ -675,19 +678,24 @@ function namedConcept(input: Record<string, unknown>, owner: Owner): { concept: 
   return concept === undefined ? 'Pass "handoff" as a note name, <project-key>/<slug>, that handoff_search gave.' : { concept }
 }
 
-async function readTool($: EngineInterface, input: Record<string, unknown>, agentId: string | undefined): Promise<string> {
-  const state = await accessState($, agentId, false)
+async function readTool($: EngineInterface, observations: NoteObservations, input: Record<string, unknown>, agentId: string | undefined): Promise<string> {
+  const state = await accessState($, observations, agentId, 'read')
   if (state === undefined) {
     return 'No handoff note has been written on this machine yet.'
   }
   const named = namedConcept(input, state.owner)
   if (typeof named === 'string') return named
 
-  return noteText(state.place.store, named.concept, state.owner.lineage, state.owner.checked)
+  const { place, owner } = state
+  if (named.concept === owner.concept) return ownNoteText(place.store, owner.concept, owner.lineage)
+  await ownedMetadata(place.store, owner.concept, owner.lineage)
+
+  return noteText(place.store, named.concept, owner.lineage)
 }
 
 async function saveTool(
   $: EngineInterface,
+  observations: NoteObservations,
   input: Record<string, unknown>,
   options: { isEdit: boolean; agentId: string | undefined },
 ): Promise<string> {
@@ -697,21 +705,18 @@ async function saveTool(
   if (!isEdit && body === '') {
     return 'Pass "body" as the whole note in Markdown.'
   }
-  const state = await accessState($, agentId, !isEdit)
+  const state = await accessState($, observations, agentId, isEdit ? 'read' : 'write')
   if (state === undefined) {
     if (isEdit) {
       return 'The handoff note has not been written yet; write the whole note first.'
     }
     throw new Error('the handoff bundle could not be created')
   }
-  const target = state.owner.checked
-  if (!canWriteLineage(state.owner.lineage, target.lineage)) {
-    return 'This session does not own its handoff note.'
-  }
+  const { place, owner } = state
   const title = typeof input.title === 'string' && input.title.trim() !== '' ? input.title.trim() : undefined
   const chars = edits === undefined
-    ? await writeNote(state.place.store, state.owner.concept, { title, body, lineage: state.owner.lineage, checked: target })
-    : await editNote(state.place.store, state.owner.concept, edits, target)
+    ? await writeNote(place.store, owner.concept, { title, body, lineage: owner.lineage })
+    : await editNote(place.store, owner.concept, edits, owner.lineage)
   if (agentId === undefined) {
     const record = await sessionRecord($)
     const { context } = await $.session.usage()
@@ -732,11 +737,12 @@ async function saveTool(
     })
   }
 
-  return savedText(state.owner.concept, { isEdit, chars })
+  return savedText(owner.concept, { isEdit, chars })
 }
 
 async function searchTool(
   $: EngineInterface,
+  observations: NoteObservations,
   input: Record<string, unknown>,
   agentId: string | undefined,
 ): Promise<string> {
@@ -744,7 +750,7 @@ async function searchTool(
   if (query === '') {
     return 'Pass "query" as the text to find.'
   }
-  const state = await accessState($, agentId, false)
+  const state = await accessState($, observations, agentId, 'inspect')
   if (state === undefined) {
     return 'No handoff note has been written on this machine yet.'
   }
@@ -788,11 +794,12 @@ async function transcriptLocator(
 
 async function historyTool(
   $: EngineInterface,
+  observations: NoteObservations,
   name: HistoryToolName,
   input: Record<string, unknown>,
   agentId: string | undefined,
 ): Promise<string> {
-  const state = await accessState($, agentId, false)
+  const state = await accessState($, observations, agentId, 'inspect')
   if (state === undefined) {
     return 'No handoff note has been written on this machine yet.'
   }
@@ -805,24 +812,26 @@ async function historyTool(
 
 function saveResult(
   $: EngineInterface,
+  observations: NoteObservations,
   e: object,
   options: { isEdit: boolean; agentId: string | undefined },
 ): Promise<string> {
   const tool = options.isEdit ? TOOL.edit : TOOL.write
 
-  return saveTool($, e as Record<string, unknown>, options).catch((error: unknown) => `${tool} failed: ${errorText(error)}`)
+  return saveTool($, observations, e as Record<string, unknown>, options).catch((error: unknown) => `${tool} failed: ${errorText(error)}`)
 }
 
 function historyResult(
   $: EngineInterface,
+  observations: NoteObservations,
   name: HistoryToolName,
   e: object,
   agentId: string | undefined,
 ): Promise<string> {
-  return historyTool($, name, e as Record<string, unknown>, agentId).catch((error: unknown) => `${name} failed: ${errorText(error)}`)
+  return historyTool($, observations, name, e as Record<string, unknown>, agentId).catch((error: unknown) => `${name} failed: ${errorText(error)}`)
 }
 
-async function startSession($: EngineInterface): Promise<void> {
+async function startSession($: EngineInterface, observations: NoteObservations): Promise<void> {
   for (const tool of TOOLS) {
     await $.tool.register({ ...tool, isDeferred: false })
   }
@@ -832,8 +841,7 @@ async function startSession($: EngineInterface): Promise<void> {
   await setUpOkf($)
   if (runtime.okf === undefined) return
   try {
-    const place = await handoffPlace($, true)
-    if (place !== undefined) await ensureOwner($, place, undefined)
+    await accessState($, observations, undefined, 'initialize')
     const record = await sessionRecord($)
     if (record.isResetPending === true) {
       // A reset asked for by a process that exited before its turn ended is not carried over.
@@ -845,8 +853,11 @@ async function startSession($: EngineInterface): Promise<void> {
 }
 
 export const register: Register = on => {
+  // A second instance of the same session must not advance this client's revision.
+  const observations: NoteObservations = new Map()
   on('session.start', async ($, e, next) => {
-    runtime.setup = startSession($)
+    forgetRevisions(observations)
+    runtime.setup = startSession($, observations)
     await runtime.setup
 
     return next(e)
@@ -856,7 +867,7 @@ export const register: Register = on => {
     const result = await next(e)
     // Its failure is session.start's to report.
     await runtime.setup?.catch(() => undefined)
-    const text = await guidanceFor($).catch((error: unknown) => {
+    const text = await guidanceFor($, observations).catch((error: unknown) => {
       $.ui.toast(`okf handoff: no handoff note this session: ${errorText(error)}`)
 
       return undefined
@@ -897,18 +908,18 @@ export const register: Register = on => {
   })
 
   on('tool.call', { tool: toolId(TOOL.read) }, async ($, e) => ({
-    result: await readTool($, e as unknown as Record<string, unknown>, e.agentId).catch(
+    result: await readTool($, observations, e as unknown as Record<string, unknown>, e.agentId).catch(
       (error: unknown) => `handoff_read failed: ${errorText(error)}`,
     ),
   }))
   on('tool.call', { tool: toolId(TOOL.write) }, async ($, e) => ({
-    result: await saveResult($, e, { isEdit: false, agentId: e.agentId }),
+    result: await saveResult($, observations, e, { isEdit: false, agentId: e.agentId }),
   }))
   on('tool.call', { tool: toolId(TOOL.edit) }, async ($, e) => ({
-    result: await saveResult($, e, { isEdit: true, agentId: e.agentId }),
+    result: await saveResult($, observations, e, { isEdit: true, agentId: e.agentId }),
   }))
   on('tool.call', { tool: toolId(TOOL.search) }, async ($, e) => ({
-    result: await searchTool($, e as unknown as Record<string, unknown>, e.agentId).catch(
+    result: await searchTool($, observations, e as unknown as Record<string, unknown>, e.agentId).catch(
       (error: unknown) => `${TOOL.search} failed: ${errorText(error)}`,
     ),
   }))
@@ -925,7 +936,7 @@ export const register: Register = on => {
     if (isTurnHeld(record, undefined)) {
       return { result: heldTurnText() }
     }
-    const state = await accessState($, undefined, true)
+    const state = await accessState($, observations, undefined, 'inspect')
     if (state === undefined) {
       return { deny: 'The handoff bundle could not be created.' }
     }
@@ -937,18 +948,18 @@ export const register: Register = on => {
     }
   })
   on('tool.call', { tool: toolId(TOOL.historyList) }, async ($, e) => ({
-    result: await historyResult($, TOOL.historyList, e, e.agentId),
+    result: await historyResult($, observations, TOOL.historyList, e, e.agentId),
   }))
   on('tool.call', { tool: toolId(TOOL.historySearch) }, async ($, e) => ({
-    result: await historyResult($, TOOL.historySearch, e, e.agentId),
+    result: await historyResult($, observations, TOOL.historySearch, e, e.agentId),
   }))
   on('tool.call', { tool: toolId(TOOL.historyRead) }, async ($, e) => ({
-    result: await historyResult($, TOOL.historyRead, e, e.agentId),
+    result: await historyResult($, observations, TOOL.historyRead, e, e.agentId),
   }))
 
   on('turn.start', async ($, e, next) => {
     runtime.turnIds.set(ownerTurnKey(e.agentId), e.turnId)
-    await accessState($, e.agentId, true).catch((error: unknown) => {
+    await accessState($, observations, e.agentId, 'initialize').catch((error: unknown) => {
       const owner = e.agentId === undefined ? 'session' : `subagent ${e.agentId}`
       $.ui.toast(`okf handoff: no handoff note for ${owner}: ${errorText(error)}`)
     })
@@ -1013,7 +1024,7 @@ export const register: Register = on => {
       e.instructions?.trim() === RESET_INSTRUCTIONS && record.isResetPending === true
     $.ui.status(`okf handoff: writing${e.agentId === undefined ? '' : ' subagent note'}`)
     try {
-      return await replaceWithHandoff($, e, { isReset, agentId: e.agentId })
+      return await replaceWithHandoff($, observations, e, { isReset, agentId: e.agentId })
     } catch (error) {
       $.ui.toast(`okf handoff failed, compacting as usual: ${errorText(error)}`)
       if (isReset) {

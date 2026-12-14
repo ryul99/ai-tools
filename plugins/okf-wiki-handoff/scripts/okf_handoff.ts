@@ -715,7 +715,7 @@ async function mcpResponse(request: Record<string, unknown>, server: Server): Pr
 }
 
 async function runMcp(host: 'claude' | 'codex'): Promise<void> {
-  const server: Server = { store: { ...storeAt(bundleRoot(host)), observedIdentities: new Map() }, host }
+  const server: Server = { store: { ...storeAt(bundleRoot(host)), observations: new Map() }, host }
   for await (const line of createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY })) {
     if (line.trim() === '') {
       continue

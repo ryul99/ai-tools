@@ -99,6 +99,21 @@ test('Pi rejects stale replacements across instances of one session', () => with
   assert.match(await a.call('handoff_read'), /Updated plus A and B$/)
 }))
 
+test('Pi requires a read after deletion before recreating a note', () => withPiBundle(async directory => {
+  const session = agent('/project', 'session', join(directory, 'session.jsonl'))
+  await session.start()
+  await session.call('handoff_write', { body: 'Original' })
+  const name = (await session.call('handoff_read')).split(' ')[0]
+  const file = join(directory, 'okf-handoff', 'handoff', name + '.md')
+  await rm(file)
+  await session.start()
+  await assert.rejects(session.call('handoff_edit', { edits: [{ old_text: 'Original', new_text: 'Edited' }] }), /handoff_read/)
+  await assert.rejects(session.call('handoff_write', { body: 'Stale' }), /handoff_read/)
+  assert.match(await session.call('handoff_read'), /missing/)
+  await session.call('handoff_write', { body: 'Recreated' })
+  assert.match(await session.call('handoff_read'), /Recreated$/)
+}))
+
 test('Pi returns the entire handoff note beyond the usual tool output limits', () => withPiBundle(async directory => {
   const session = agent('/project', 'session', join(directory, 'session.jsonl'))
   await session.start()

@@ -15,6 +15,7 @@ function fakeHost(on: Parameters<Parameters<typeof test>[1]>[1], version = '0.4.
   on('tool.register', ($, e) => ({ value: { tool: e.name } }))
   on('session.root', () => ({ value: '/work' }))
   on('session.id', () => ({ value: 'session-1' }))
+  on('session.usage', () => ({ value: { context: { tokens: 100, window: 100_000 } } } as never))
   on('env.get', ($, e) => ({ value: e.name === 'HOME' ? home : e.name === 'PATH' ? '/usr/bin' : undefined }))
   on('env.set', () => ({ value: undefined }))
   on('store.get', ($, e) => ({ value: store.get(e.key) }))
@@ -81,19 +82,21 @@ function fakeHost(on: Parameters<Parameters<typeof test>[1]>[1], version = '0.4.
         identity: `identity-${id}`,
       })
 
-      return success({ id, changed: true })
+      return success({ id, identity: notes.get(id)!.identity, changed: true })
     }
     const note = notes.get(id)
     if (!note) return error
     if (command === 'get') return page([{ id, meta: note.metadata, identity: note.identity }])
     if (command === 'update') {
       const identity = input.if_match ?? args[args.indexOf('--if-match') + 1]
-      if (identity !== note.identity) return error
+      if (identity !== note.identity) {
+        return { value: { exitCode: 3, stdout: '', stderr: JSON.stringify({ error: { code: 'IDENTITY_MISMATCH', id } }) } }
+      }
       if (input.set?.title) note.metadata.title = input.set.title
       note.body = input.body ?? stdin
       note.identity += '-next'
 
-      return success({ changed: true })
+      return success({ id, identity: note.identity, changed: true })
     }
     return { value: { exitCode: 1, stdout: '', stderr: `unsupported okf: ${args.join(' ')}` } }
   })
@@ -248,6 +251,95 @@ describe('lineage lifecycle', () => {
     expect(calls.some(args => args[1] === '--input' && args.includes('handoff/-work/broken'))).toBe(false)
   })
 
+  test('a stale read cannot replace newer work, even after an exact edit', async ($, on) => {
+    const { notes } = fakeHost(on)
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+    const own = [...notes.values()][0]!
+    await $.tool.call({ tool: WRITE_TOOL, body: 'Original' } as never)
+    await $.tool.call({ tool: READ_TOOL } as never)
+    own.body = 'Original plus other work'
+    own.identity += '-external'
+
+    for (const body of ['Stale', 'Blind retry']) {
+      const write = await $.tool.call({ tool: WRITE_TOOL, body } as never)
+      expect(write.result).toContain('IDENTITY_MISMATCH')
+      expect(own.body).toBe('Original plus other work')
+    }
+    await $.tool.call({ tool: EDIT_TOOL, edits: [{ old_text: 'Original', new_text: 'Edited' }] } as never)
+    const unseen = await $.tool.call({ tool: WRITE_TOOL, body: 'Edited' } as never)
+    expect(unseen.result).toContain('handoff_read')
+    expect(own.body.trim()).toBe('Edited plus other work')
+    await $.tool.call({ tool: READ_TOOL } as never)
+    await $.tool.call({ tool: WRITE_TOOL, body: 'Merged' } as never)
+    await $.tool.call({ tool: EDIT_TOOL, edits: [{ old_text: 'Merged', new_text: 'Updated' }] } as never)
+    await $.tool.call({ tool: WRITE_TOOL, body: 'Final' } as never)
+    expect(own.body.trim()).toBe('Final')
+  })
+
+  test('a parent read cannot authorize a stale child replacement', async ($, on) => {
+    const { notes } = fakeHost(on)
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    on('turn.start', ($, e) => ({ turnId: e.turnId }))
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+    await $.turn.start({ turnId: 'agent-turn', agentId: 'child', text: 'task' } as never)
+    const child = [...notes.keys()].find(id => id.includes('/agent-'))!
+    const note = notes.get(child)!
+    await $.tool.call({ tool: WRITE_TOOL, agentId: 'child', body: 'Child' } as never)
+    note.body = 'Other work'
+    note.identity += '-external'
+    const read = await $.tool.call({ tool: READ_TOOL, handoff: child.slice('handoff/'.length) } as never)
+    expect(read.result).toContain('Other work')
+    const stale = await $.tool.call({ tool: WRITE_TOOL, agentId: 'child', body: 'Stale' } as never)
+    expect(stale.result).toContain('handoff_read')
+    expect(note.body).toBe('Other work')
+    await $.tool.call({ tool: WRITE_TOOL, body: 'Parent' } as never)
+    expect([...notes.values()][0]!.body.trim()).toBe('Parent')
+  })
+
+  test('compaction uses the latest owned note after a conflicting save', async ($, on) => {
+    const { notes } = fakeHost(on)
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    on('session.compact', ($, e) => ({ messages: e.messages }))
+    on('model.fork', () => {
+      const own = [...notes.values()][0]!
+      own.body = 'Newer work'
+      own.identity += '-external'
+      return { value: { isAnswered: true, text: '{"title":"Task","handoff":"Stale plan"}' } }
+    })
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+    const result = await $.session.compact({
+      trigger: 'automatic',
+      messages: [{ role: 'user', text: 'request', toolUses: [] }],
+    } as never)
+
+    expect(result.messages?.[0]?.text).toContain('Newer work')
+    expect([...notes.values()][0]!.body).toBe('Newer work')
+  })
+
+  test('compaction falls back when note ownership changes', async ($, on) => {
+    const { notes } = fakeHost(on)
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    on('session.compact', ($, e) => ({ messages: e.messages }))
+    on('model.fork', () => {
+      const own = [...notes.values()][0]!
+      const lineage = (own.metadata.handoff as { lineage: Record<string, unknown> }).lineage
+      lineage.session_id = 'new-owner'
+      lineage.root_session_id = 'new-owner'
+      own.body = 'Private'
+      own.identity += '-external'
+      return { value: { isAnswered: true, text: '{"title":"Task","handoff":"Stale plan"}' } }
+    })
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+    const result = await $.session.compact({
+      trigger: 'automatic',
+      messages: [{ role: 'user', text: 'request', toolUses: [] }],
+    } as never)
+
+    expect(result.messages?.[0]?.text).toBe('request')
+    expect([...notes.values()][0]!.body).toBe('Private')
+  })
+
   test('write and edit reject a note whose owner changed', async ($, on) => {
     const { notes } = fakeHost(on)
     on('session.start', ($, e) => ({ cwd: e.cwd }))
@@ -262,8 +354,31 @@ describe('lineage lifecycle', () => {
     const edit = await $.tool.call({ tool: EDIT_TOOL, edits: [{ old_text: 'Original', new_text: 'Wrong' }] } as never)
 
     expect(write.result).toContain('different handoff lineage')
-    expect(edit.result).toContain('different handoff lineage')
+    expect(edit.result).toContain('does not own')
     expect(own.body.trim()).toBe('Original state')
+  })
+
+  test('turns and stale writes cannot recreate a deleted note', async ($, on) => {
+    const { notes } = fakeHost(on)
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    on('turn.start', ($, e) => ({ turnId: e.turnId }))
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+    await $.tool.call({ tool: WRITE_TOOL, body: 'Original' } as never)
+    const own = [...notes.keys()][0]!
+    notes.delete(own)
+
+    await $.turn.start({ turnId: 'next', text: 'task' } as never)
+    const stale = await $.tool.call({ tool: WRITE_TOOL, body: 'Stale' } as never)
+    expect(stale.result).toContain('handoff_read')
+    const edit = await $.tool.call({ tool: EDIT_TOOL, edits: [{ old_text: 'Original', new_text: 'Edited' }] } as never)
+    expect(edit.result).toContain('handoff_read')
+    expect(notes.has(own)).toBe(false)
+    const read = await $.tool.call({ tool: READ_TOOL } as never)
+    expect(read.result).toContain('missing')
+    await $.turn.start({ turnId: 'another', text: 'task' } as never)
+    expect(notes.has(own)).toBe(false)
+    await $.tool.call({ tool: WRITE_TOOL, body: 'Recreated' } as never)
+    expect(notes.get(own)?.body.trim()).toBe('Recreated')
   })
 
   test('subagent new_context fails closed because the host compact API is not agent-scoped', async ($, on) => {

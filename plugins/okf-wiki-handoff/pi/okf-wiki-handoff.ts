@@ -11,10 +11,10 @@ import { Type } from 'typebox'
 import { BUNDLE_NAME, DEFAULT_REMIND_TOKENS, errorText, HANDOFF_DIR, isRecord, MARKER, nameConcept, noteConcept, noteName, parsePositive, projectKey, SLUG_PATTERN } from '../shared/core/okf-wiki-handoff/common.ts'
 import { HISTORY_TOOLS, historyNoteIndex, runHistoryTool } from '../shared/core/okf-wiki-handoff/history.ts'
 import type { HistoryToolName, Locator } from '../shared/core/okf-wiki-handoff/history.ts'
-import { childLineage, rootLineage, sameLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
+import { childLineage, rootLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
 import type { HandoffLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
-import { EDITS_PROPERTY, editNote, ensureNote, lineageIndex, MAX_SEARCH_RESULTS, NOTE_CONTENT, NOTE_UPKEEP, noteText, parseEdits, readNote, readNoteMetadata, savedText, searchNotesText, writeNote } from '../shared/core/okf-wiki-handoff/notes.ts'
-import type { LineageIndex, Store } from '../shared/core/okf-wiki-handoff/notes.ts'
+import { EDITS_PROPERTY, editNote, ensureNote, forgetRevisions, lineageIndex, MAX_SEARCH_RESULTS, NOTE_CONTENT, NOTE_UPKEEP, noteText, ownedNote, ownNoteText, parseEdits, readNoteMetadata, savedText, searchNotesText, writeNote } from '../shared/core/okf-wiki-handoff/notes.ts'
+import type { LineageIndex, NoteObservations, Store } from '../shared/core/okf-wiki-handoff/notes.ts'
 import { locateOkf, OKF_MIN_VERSION, OKF_SOURCE } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
 import type { OkfCommand } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
 import { createNodeHost, runCommand } from '../lib/node-host.ts'
@@ -148,9 +148,9 @@ function noteBody(text: string | undefined): string {
 export default function (pi: ExtensionAPI) {
   let okf: OkfCommand | undefined
   let okfError = MISSING_OKF
-  const observedIdentities = new Map<string, string>()
+  const observations: NoteObservations = new Map()
   const store: Store = {
-    observedIdentities,
+    observations,
     host: createNodeHost(async () => okf),
     root: join(getAgentDir(), BUNDLE_NAME),
     generatedBy: `process:${ID}`,
@@ -237,21 +237,6 @@ export default function (pi: ExtensionAPI) {
     urgentSent = false
   }
 
-  async function ownedMetadata(concept: string, lineage: HandoffLineage) {
-    const checked = await readNoteMetadata(store, concept)
-    if (!checked || !sameLineage(lineage, checked.lineage)) throw new Error('This session does not own its handoff note.')
-
-    return checked
-  }
-
-  async function ownedNote(concept: string, lineage: HandoffLineage) {
-    const checked = await ownedMetadata(concept, lineage)
-    const note = await readNote(store, concept, checked)
-    if (!note) throw new Error('The handoff note was deleted.')
-
-    return { checked, body: note.body.trim() }
-  }
-
   async function noteForCompaction(
     ctx: ExtensionContext,
     projection: SessionProjection,
@@ -259,7 +244,7 @@ export default function (pi: ExtensionAPI) {
   ) {
     const concept = currentConcept(ctx)
     const lineage = await establishLineage(ctx)
-    const { checked, body: current } = await ownedNote(concept, lineage)
+    const { checked, body: current } = await ownedNote(store, concept, lineage)
     const fresh = options.tokens !== undefined && noteBaseline !== undefined && options.tokens - noteBaseline < FRESH_TOKENS
     if (current && fresh && !options.instructions?.trim()) return { body: current, usage: undefined }
 
@@ -270,7 +255,7 @@ export default function (pi: ExtensionAPI) {
     } catch (error) {
       if (options.signal?.aborted) throw error
       // The note or its owner may have changed while the model was working.
-      const latest = await ownedNote(concept, lineage)
+      const latest = await ownedNote(store, concept, lineage)
       if (!latest.body) throw error
       const reason = latest.checked.identity === checked.identity ? errorText(error) : 'The note changed during compaction.'
       ctx.ui.notify(`${MARKER} Using the latest saved note: ${reason}`, 'warning')
@@ -288,7 +273,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.on('session_start', async (_event, ctx) => {
-    observedIdentities.clear()
+    forgetRevisions(observations)
     currentLineage = undefined
     okf = undefined
     okfError = MISSING_OKF
@@ -328,7 +313,7 @@ export default function (pi: ExtensionAPI) {
     childExtensionRegistration = undefined
   })
   pi.on('session_tree', () => {
-    observedIdentities.clear()
+    forgetRevisions(observations)
     currentLineage = undefined
     maintenanceContext = undefined
     startWindow()
@@ -472,7 +457,9 @@ export default function (pi: ExtensionAPI) {
       }
       const principal = await establishLineage(ctx)
 
-      return toolText(await noteText(store, concept, principal))
+      return toolText(concept === currentConcept(ctx)
+        ? await ownNoteText(store, concept, principal)
+        : await noteText(store, concept, principal))
     },
   })
 
@@ -500,11 +487,7 @@ export default function (pi: ExtensionAPI) {
       const concept = currentConcept(ctx)
       const principal = await establishLineage(ctx)
       const edits = parseEdits(params.edits)
-      const chars = await mutate(async () => {
-        const target = await ownedMetadata(concept, principal)
-
-        return editNote(store, concept, edits, target)
-      })
+      const chars = await mutate(() => editNote(store, concept, edits, principal))
       noteUpdated(ctx)
 
       return toolText(savedText(concept, { isEdit: true, chars }))
