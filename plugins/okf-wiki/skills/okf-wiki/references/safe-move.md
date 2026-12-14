@@ -4,15 +4,14 @@ Follow this workflow completely for every concept move. Never use filesystem mov
 
 ## Preflight
 
-1. Confirm the source concept with `okf show`.
+1. Confirm the source concept with `okf get`.
 2. Confirm the destination concept ID is bundle-relative, is not reserved, and does not already exist.
 3. Inspect incoming and outgoing relationships.
 4. Generate a structured move plan without writing files.
 
 ```sh
-okf meta get a/item --format json
-okf links backlinks a/item --format json
-okf links outgoing a/item --format json
+okf get a/item --fields id,meta --format json
+okf links a/item --direction both --format json
 okf move a/item new/item --dry-run --format json
 ```
 
@@ -37,9 +36,8 @@ Run the exact reviewed move without `--dry-run`:
 
 ```sh
 okf move a/item new/item --format json
-okf show new/item --format json
-okf links check --format json
-okf validate --format json
+okf get new/item --format json
+okf check --format json
 ```
 
 Inspect important backlinks again when the move affects widely referenced concepts. Report the source, destination, changed files, and post-move validation state.

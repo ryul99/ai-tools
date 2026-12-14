@@ -3,7 +3,7 @@
 Keeps session notes across context compaction in Codex, Claude Code, and Pi.
 The agent can also find earlier notes and search past conversations.
 
-Requires a stable `okf` CLI version 0.3.0 or newer. See
+Requires a stable `okf` CLI version 0.4.0 or newer. See
 [installation and upgrades](../../README.md#requirements).
 
 ## Continuing work
@@ -45,8 +45,10 @@ These restrictions apply to the plugin's tools, not unrestricted filesystem
 or shell access by the same OS user.
 
 Pi and the mod avoid bundle-wide access scans for single-note tools.
-Search checks metadata within the requested scope, reads only allowed
-bodies, then ranks and limits the results. CLI concurrency is bounded
+Search lists metadata within the requested scope and fetches authorized
+bodies in a batch before ranking and limiting results. The CLI rejects the
+batch if a file changed after the permission check. Repeat the search to
+get a fresh view. CLI concurrency is bounded
 across overlapping note operations in each runtime. There is no persistent
 index or permission cache; large searches still load results in memory.
 

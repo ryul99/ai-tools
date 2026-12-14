@@ -5,7 +5,7 @@
 Inspect existing sources before changing them:
 
 ```sh
-okf source list metrics/revenue --format json
+okf get metrics/revenue --fields meta.sources --format json
 ```
 
 Add a source with only known values:
@@ -28,7 +28,7 @@ Repeat the command without `--dry-run` only after review. Remove a source by exa
 okf source remove metrics/revenue --id policy --dry-run
 ```
 
-Source commands do not add or remove Markdown footnotes. Edit body citations directly, then run `okf citations check`.
+Source commands do not add or remove Markdown footnotes. Edit body citations directly, then run `okf check --only citations`.
 
 ## Maintain citation correspondence
 
@@ -47,7 +47,7 @@ Treat unmatched footnotes, unused sources, duplicate source IDs, and duplicate f
 Inspect verification history, then append rather than replace it:
 
 ```sh
-okf meta get metrics/revenue verified --format json
+okf get metrics/revenue --fields meta.verified --format json
 okf verify metrics/revenue --by human:reviewer --dry-run
 okf verify metrics/revenue --by human:reviewer
 ```
@@ -62,15 +62,15 @@ Trust tiers are derived from verification records:
 
 ## Maintain lifecycle state
 
-Use semantic lifecycle commands:
+Preview lifecycle updates:
 
 ```sh
-okf lifecycle set metrics/revenue status stable --dry-run
-okf lifecycle set metrics/revenue stale_after 2026-12-01 --dry-run
-okf lifecycle unset metrics/revenue stale_after --dry-run
+okf update metrics/revenue --set status=stable --dry-run
+okf update metrics/revenue --set stale_after=2026-12-01 --dry-run
+okf update metrics/revenue --unset stale_after --dry-run
 okf list --stale --format json
 ```
 
-Valid statuses are `draft`, `stable`, and `deprecated`; a concept without `status` is treated as `stable`. Report lifecycle state with `okf list --stale` or `--due-before YYYY-MM-DD`; its JSON records include `stale_after` and `latest_verification`. A concept is stale when the evaluation date is on or after `stale_after`. Use `--today YYYY-MM-DD` when reports or tests must be reproducible.
+Valid statuses are `draft`, `stable`, and `deprecated`; a concept without `status` is treated as `stable`. Report lifecycle state with `okf list --stale` or `--due-before YYYY-MM-DD`; its JSON records include `meta.stale_after` when present and `latest_verification`. A concept is stale when the evaluation date is on or after `stale_after`. Use `--today YYYY-MM-DD` when reports or tests must be reproducible.
 
-After provenance, verification, or lifecycle changes, run `okf validate`. Also run citation checks after source changes and link checks when status changes could expose stable-to-deprecated references.
+After provenance, verification, or lifecycle changes, run `okf check`.

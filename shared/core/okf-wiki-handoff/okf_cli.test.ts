@@ -37,7 +37,7 @@ function environment(options: {
   return { run, installs }
 }
 
-for (const version of ['0.3.0', '0.3.1', '0.10.0', '1.0.0']) {
+for (const version of ['0.4.0', '0.4.1', '0.10.0', '1.0.0']) {
   test(`uses installed okf ${version} without reinstalling`, async () => {
     const env = environment({ onPath: '/usr/bin/okf', versions: { '/usr/bin/okf': success(`okf ${version}\n`) } })
 
@@ -47,11 +47,11 @@ for (const version of ['0.3.0', '0.3.1', '0.10.0', '1.0.0']) {
 }
 
 for (const [name, result] of [
-  ['old version', success('okf 0.2.99\n')],
-  ['prerelease', success('okf 0.3.0rc1\n')],
+  ['old version', success('okf 0.3.99\n')],
+  ['prerelease', success('okf 0.4.0rc1\n')],
   ['unknown output', success('okf development\n')],
   ['empty output', success()],
-  ['failed check', { exitCode: 1, stdout: 'okf 0.3.0\n', stderr: 'broken installation' }],
+  ['failed check', { exitCode: 1, stdout: 'okf 0.4.0\n', stderr: 'broken installation' }],
   ['cannot start', new Error('permission denied')],
 ] satisfies [string, Result | Error][]) {
   test(`reports ${name} instead of reinstalling or treating it as missing`, async () => {
@@ -59,16 +59,16 @@ for (const [name, result] of [
     const setup = await ensureOkf(env.run)
 
     assert.ok('error' in setup)
-    assert.match(setup.error, /0\.3\.0 or newer/)
+    assert.match(setup.error, /0\.4\.0 or newer/)
     assert.match(setup.error, /\/usr\/bin\/okf/)
     assert.ok(setup.error.includes(`uv tool install --force ${OKF_SOURCE}`))
     assert.deepEqual(env.installs, [])
-    await assert.rejects(locateOkf(env.run), /0\.3\.0 or newer/)
+    await assert.rejects(locateOkf(env.run), /0\.4\.0 or newer/)
   })
 }
 
 test('finds and verifies okf in uv bin when it is off PATH', async () => {
-  const env = environment({ versions: { '/uv/bin/okf': success('okf 0.3.0\n') } })
+  const env = environment({ versions: { '/uv/bin/okf': success('okf 0.4.0\n') } })
 
   assert.deepEqual(await locateOkf(env.run), { path: '/uv/bin/okf', isOnPath: false })
 })
@@ -83,10 +83,10 @@ test('does not hide an old uv-installed binary by installing over it', async () 
 })
 
 test('installs the published tag only when missing, then verifies it', async () => {
-  const env = environment({ installedVersion: '0.3.0' })
+  const env = environment({ installedVersion: '0.4.0' })
 
   assert.deepEqual(await ensureOkf(env.run), { path: '/uv/bin/okf', isOnPath: false, isInstalled: true })
-  assert.deepEqual(env.installs, [['uv', 'tool', 'install', 'git+https://github.com/ryul99/okf-wiki.git@v0.3.0']])
+  assert.deepEqual(env.installs, [['uv', 'tool', 'install', 'git+https://github.com/ryul99/okf-wiki.git@v0.4.0']])
 })
 
 test('reports a successful install that still cannot be located', async () => {
@@ -116,7 +116,7 @@ test('reports install failures', async () => {
 })
 
 test('verifies the executable reported by Windows where', async () => {
-  const env = environment({ versions: { 'C:\\Tools\\okf.exe': success('okf 0.3.0\r\n') } })
+  const env = environment({ versions: { 'C:\\Tools\\okf.exe': success('okf 0.4.0\r\n') } })
   const run: Run = (argv, timeout) => argv[0] === 'where'
     ? Promise.resolve(success('C:\\Tools\\okf.cmd\r\nC:\\Tools\\okf.exe\r\n'))
     : env.run(argv, timeout)

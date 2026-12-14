@@ -4,7 +4,7 @@ type StoredNote = { metadata: Record<string, unknown>; body: string; identity: s
 
 type ProcessInput = { argv: string[]; init?: { stdin?: string }; stdin?: string; options?: { stdin?: string } }
 
-function fakeHost(on: Parameters<Parameters<typeof test>[1]>[1], version = '0.3.0') {
+function fakeHost(on: Parameters<Parameters<typeof test>[1]>[1], version = '0.4.0') {
   const notes = new Map<string, StoredNote>()
   const store = new Map<string, unknown>()
   const toasts: string[] = []
@@ -49,69 +49,52 @@ function fakeHost(on: Parameters<Parameters<typeof test>[1]>[1], version = '0.3.
     }
     const rawArgs = argv.slice(3)
     const args = rawArgs[0] === '--root' ? rawArgs.slice(2) : rawArgs
-    calls.push(args)
+    const stdin = e.init?.stdin ?? e.stdin ?? e.options?.stdin ?? ''
+    const input = args.includes('--input') ? JSON.parse(stdin) : {}
+    const success = (value: unknown) => ({ value: { exitCode: 0, stdout: JSON.stringify(value), stderr: '' } })
+    const error = { value: { exitCode: 3, stdout: '', stderr: 'missing note or stale identity' } }
+    const page = (items: unknown[]) => success({ items, has_more: false, next_offset: null })
     const command = args[0]
-    if (command === 'list') {
-      const listed = [...notes].filter(([id, note]) =>
-        id.startsWith(`${args[1]}/`) && (note.metadata.tags as string[] | undefined)?.includes('autosave-handoff'),
-      ).map(([id]) => ({ id }))
-      return { value: { exitCode: 0, stdout: JSON.stringify(listed), stderr: '' } }
+    const id = String(args[1])
+    if (command === 'get' && input.items) {
+      const targets = input.items as { id: string; identity: string }[]
+      calls.push([...args, ...targets.map(item => item.id)])
+      if (targets.some(item => notes.get(item.id)?.identity !== item.identity)) return error
+
+      return page(targets.map(item => ({ ...item, body: notes.get(item.id)!.body })))
     }
-    if (command === 'new') {
-      const id = String(args[1])
+    calls.push(args)
+    if (command === 'list') {
+      return page([...notes].filter(([key, note]) =>
+        key.startsWith(`${id}/`) && (note.metadata.tags as string[] | undefined)?.includes('autosave-handoff'),
+      ).map(([key, note]) => ({ id: key, meta: note.metadata, identity: note.identity })))
+    }
+    if (command === 'create') {
       notes.set(id, {
         metadata: {
-          type: String(args[args.indexOf('--type') + 1]),
-          title: String(args[args.indexOf('--title') + 1]),
-          tags: [String(args[args.indexOf('--tag') + 1])],
+          type: args[args.indexOf('--type') + 1],
+          title: args[args.indexOf('--title') + 1],
+          tags: [args[args.indexOf('--tag') + 1]],
+          handoff: { lineage: input.set['handoff.lineage'] },
         },
-        body: '',
+        body: input.body,
         identity: `identity-${id}`,
       })
-      return { value: { exitCode: 0, stdout: JSON.stringify({ changed: true, id }), stderr: '' } }
-    }
-    if (command === 'meta' && args[1] === 'get') {
-      const note = notes.get(String(args[2]))
-      const key = args[3]
-      const value = key === undefined
-        ? note?.metadata
-        : key === 'handoff.lineage'
-          ? (note?.metadata.handoff as { lineage?: unknown } | undefined)?.lineage
-          : note?.metadata[String(key)]
-      return value === undefined
-        ? { value: { exitCode: 3, stdout: '', stderr: 'missing metadata' } }
-        : { value: { exitCode: 0, stdout: JSON.stringify(value), stderr: '' } }
-    }
-    if (command === 'meta' && args[1] === 'set') {
-      const note = notes.get(String(args[2]))
-      if (note === undefined) return { value: { exitCode: 3, stdout: '', stderr: 'missing note' } }
-      const key = String(args[3])
-      const value = args.includes('--type') && args[args.indexOf('--type') + 1] === 'json'
-        ? JSON.parse(String(args[4]))
-        : args[4]
-      if (key === 'handoff.lineage') {
-        note.metadata.handoff = { lineage: value }
-      } else {
-        note.metadata[key] = value
-      }
-      return { value: { exitCode: 0, stdout: JSON.stringify({ changed: true }), stderr: '' } }
-    }
-    if (command === 'body' && args[1] === 'get') {
-      const id = String(args[2])
-      const note = notes.get(id)
-      return note === undefined
-        ? { value: { exitCode: 3, stdout: '', stderr: 'missing note' } }
-        : { value: { exitCode: 0, stdout: JSON.stringify({ id, identity: note.identity, body: note.body }), stderr: '' } }
-    }
-    if (command === 'body' && args[1] === 'set') {
-      const id = String(args[2])
-      const note = notes.get(id)
-      if (note === undefined) return { value: { exitCode: 3, stdout: '', stderr: 'missing note' } }
-      note.body = e.init?.stdin ?? e.stdin ?? e.options?.stdin ?? ''
-      note.identity = `${note.identity}-next`
-      return { value: { exitCode: 0, stdout: JSON.stringify({ changed: true }), stderr: '' } }
-    }
 
+      return success({ id, changed: true })
+    }
+    const note = notes.get(id)
+    if (!note) return error
+    if (command === 'get') return page([{ id, meta: note.metadata, identity: note.identity }])
+    if (command === 'update') {
+      const identity = input.if_match ?? args[args.indexOf('--if-match') + 1]
+      if (identity !== note.identity) return error
+      if (input.set?.title) note.metadata.title = input.set.title
+      note.body = input.body ?? stdin
+      note.identity += '-next'
+
+      return success({ changed: true })
+    }
     return { value: { exitCode: 1, stdout: '', stderr: `unsupported okf: ${args.join(' ')}` } }
   })
 
@@ -136,7 +119,7 @@ describe('lineage lifecycle', () => {
 
     expect(notes.size).toBe(0)
     expect(toasts.some(text => text.includes('found 0.2.0'))).toBe(true)
-    expect(result.result).toContain('0.3.0 or newer')
+    expect(result.result).toContain('0.4.0 or newer')
   })
 
   test('a prompt composed while the session is starting still carries the note guidance', async ($, on) => {
@@ -229,7 +212,7 @@ describe('lineage lifecycle', () => {
     expect(result.result).toContain('Updated state')
     expect(notes.get(own)?.body.trim()).toBe('Updated state')
     expect(calls.some(args => args[0] === 'list')).toBe(false)
-    expect(calls.every(args => args[2] === own)).toBe(true)
+    expect(calls.every(args => args.includes(own))).toBe(true)
   })
 
   test('project search excludes other projects before reading metadata or bodies', async ($, on) => {
@@ -262,7 +245,7 @@ describe('lineage lifecycle', () => {
     const result = await $.tool.call({ tool: READ_TOOL, handoff: '-work/broken' } as never)
 
     expect(result.result).toContain('not readable')
-    expect(calls.some(args => args[0] === 'body' && args[2] === 'handoff/-work/broken')).toBe(false)
+    expect(calls.some(args => args[1] === '--input' && args.includes('handoff/-work/broken'))).toBe(false)
   })
 
   test('write and edit reject a note whose owner changed', async ($, on) => {

@@ -31,15 +31,13 @@ import {
   ensureBundle,
   ensureNote,
   noteText,
-  noteTitle,
   parseEdits,
   readNote,
-  readNoteMetadata,
   savedText,
   searchNotesText,
   writeNote,
 } from '../shared/core/okf-wiki-handoff/notes.ts'
-import type { DirEntry, Host, LineageIndex, Store } from '../shared/core/okf-wiki-handoff/notes.ts'
+import type { DirEntry, Host, LineageIndex, NoteMetadata, Store } from '../shared/core/okf-wiki-handoff/notes.ts'
 import { ensureOkf, okfFolder } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
 import {
   CONTINUE_PROMPT,
@@ -96,6 +94,7 @@ type SessionRecord = HandoffRecord
 type AgentRecord = HandoffRecord
 
 type Owner = {
+  checked: NoteMetadata
   agentId: string | undefined
   concept: string
   lineage: HandoffLineage
@@ -358,9 +357,9 @@ async function ensureOwner($: EngineInterface, place: Place, agentId: string | u
   const sessionId = await $.session.id()
   const mainConcept = noteConcept(place.folder, sessionId)
   const mainLineage = rootLineage('claude', sessionId, { kind: 'claude', session_id: sessionId })
-  await ensureNote(place.store, mainConcept, { lineage: mainLineage })
+  const main = await ensureNote(place.store, mainConcept, { lineage: mainLineage })
   if (agentId === undefined) {
-    return { agentId, concept: mainConcept, lineage: mainLineage }
+    return { checked: main, agentId, concept: mainConcept, lineage: mainLineage }
   }
   const concept = agentNote(place, sessionId, agentId)
   const lineage = childLineage(mainLineage, `${sessionId}:agent:${agentId}`, {
@@ -368,9 +367,9 @@ async function ensureOwner($: EngineInterface, place: Place, agentId: string | u
     session_id: sessionId,
     agent_id: agentId,
   })
-  await ensureNote(place.store, concept, { lineage })
+  const checked = await ensureNote(place.store, concept, { lineage })
 
-  return { agentId, concept, lineage }
+  return { checked, agentId, concept, lineage }
 }
 
 async function accessState(
@@ -590,7 +589,7 @@ async function replaceWithHandoff(
   }
   const { place, owner } = state
   const record = await ownerRecord($, options.agentId)
-  const note = await readNote(place.store, owner.concept)
+  const note = await readNote(place.store, owner.concept, owner.checked)
   const current = note === undefined ? '' : note.body.trim()
   const tokens = await ownerTokens($, options.agentId)
   const since =
@@ -618,7 +617,7 @@ async function replaceWithHandoff(
     }
   }
 
-  await writeNote(place.store, owner.concept, { title, body: handoff, lineage: owner.lineage })
+  await writeNote(place.store, owner.concept, { title, body: handoff, lineage: owner.lineage, checked: owner.checked })
   const window = (record.window ?? 1) + 1
   await saveOwnerRecord($, options.agentId, {
     writes: (record.writes ?? 0) + (title === undefined ? 0 : 1),
@@ -686,7 +685,7 @@ async function readTool($: EngineInterface, input: Record<string, unknown>, agen
   const named = namedConcept(input, state.owner)
   if (typeof named === 'string') return named
 
-  return noteText(state.place.store, named.concept, state.owner.lineage)
+  return noteText(state.place.store, named.concept, state.owner.lineage, state.owner.checked)
 }
 
 async function saveTool(
@@ -707,14 +706,14 @@ async function saveTool(
     }
     throw new Error('the handoff bundle could not be created')
   }
-  const target = await readNoteMetadata(state.place.store, state.owner.concept).catch(() => undefined)
-  if (target === undefined || !canWriteLineage(state.owner.lineage, target.lineage)) {
+  const target = state.owner.checked
+  if (!canWriteLineage(state.owner.lineage, target.lineage)) {
     return 'This session does not own its handoff note.'
   }
   const title = typeof input.title === 'string' && input.title.trim() !== '' ? input.title.trim() : undefined
   const chars = edits === undefined
-    ? await writeNote(state.place.store, state.owner.concept, { title, body, lineage: state.owner.lineage })
-    : await editNote(state.place.store, state.owner.concept, edits)
+    ? await writeNote(state.place.store, state.owner.concept, { title, body, lineage: state.owner.lineage, checked: target })
+    : await editNote(state.place.store, state.owner.concept, edits, target)
   if (agentId === undefined) {
     const record = await sessionRecord($)
     const { context } = await $.session.usage()
@@ -801,16 +800,7 @@ async function historyTool(
   }
   const index = await historyNoteIndex(state.place.store, state.place.folder, await $.session.id(), name, input)
   const locator = await transcriptLocator($, index, state.owner.lineage)
-  const titleOf = async (sessionId: string, _key: string) => {
-    const entry = [...index.byConcept].find(([, candidate]) =>
-      candidate.transcript.kind === 'claude' &&
-      candidate.transcript.session_id === sessionId &&
-      candidate.transcript.agent_id === undefined &&
-      index.canReadTranscript(state.owner.lineage, sessionId),
-    )
-
-    return entry === undefined ? '' : noteTitle(state.place.store, entry[0])
-  }
+  const titleOf = async (id: string) => index.titleOf(state.owner.lineage, id)
 
   return runHistoryTool(name, engineHost($), locator, input, titleOf)
 }

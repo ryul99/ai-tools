@@ -56,11 +56,11 @@ and skills are enabled by default; choose which to use with `pi config`.
 The `english-lecturer` and `okf-wiki-handoff` hook scripts require Node.js
 22.18 or newer.
 
-Wiki and handoff plugins require a stable `okf` CLI version 0.3.0 or newer.
+Wiki and handoff plugins require a stable `okf` CLI version 0.4.0 or newer.
 Install the tested release:
 
 ```sh
-uv tool install git+https://github.com/ryul99/okf-wiki.git@v0.3.0
+uv tool install git+https://github.com/ryul99/okf-wiki.git@v0.4.0
 okf --version
 ```
 
@@ -69,11 +69,12 @@ missing; Pi does not. An outdated or unrecognized version disables handoff
 operations until you replace it:
 
 ```sh
-uv tool install --force git+https://github.com/ryul99/okf-wiki.git@v0.3.0
+uv tool install --force git+https://github.com/ryul99/okf-wiki.git@v0.4.0
 okf --version
 ```
 
-Restart the host or reload Pi after upgrading.
+Upgrade the plugins and CLI together: 0.4 replaces the command and JSON
+interfaces. Restart the host or reload Pi after upgrading.
 
 ## Usage
 

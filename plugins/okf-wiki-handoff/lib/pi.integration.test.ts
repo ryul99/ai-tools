@@ -66,8 +66,8 @@ test('Pi tools preserve ownership, scoped search and note updates with the real 
     await sibling.call('handoff_write', { body: 'Sibling needle state.' })
     await other.call('handoff_write', { body: 'Other needle state.' })
 
-    const listed = await host.okf(['--root', root, 'list', 'handoff', '--tag', HANDOFF_TAG]) as { id: string }[]
-    const concept = (id: string) => listed.find(note => note.id.endsWith(`/${id}`))!.id
+    const listed = await host.okf(['--root', root, 'list', 'handoff', '--tag', HANDOFF_TAG]) as { items: { id: string }[] }
+    const concept = (id: string) => listed.items.find(note => note.id.endsWith(`/${id}`))!.id
     const name = (id: string) => concept(id).slice('handoff/'.length)
     assert.match(await parent.call('handoff_read'), /Task\)\n\nUpdated parent needle state\./)
     assert.match(await parent.call('handoff_read', { note: name('child') }), /Child needle state/)
@@ -87,8 +87,9 @@ test('Pi tools preserve ownership, scoped search and note updates with the real 
     await assert.rejects(child.call('handoff_edit', { edits: [{ old_text: 'not in note', new_text: 'wrong' }] }), /does not appear/)
     assert.equal(await readFile(childPath, 'utf8'), before)
 
-    const parentMeta = await host.okf(['--root', root, 'meta', 'get', concept('parent')]) as { handoff: { lineage: unknown } }
-    await host.okf(['--root', root, 'meta', 'set', concept('child'), 'handoff.lineage', JSON.stringify(parentMeta.handoff.lineage), '--type', 'json'])
+    const parentMeta = await host.okf(['--root', root, 'get', concept('parent'), '--fields', 'meta.handoff']) as { items: { meta: { handoff: { lineage: unknown } } }[] }
+    await host.okf(['--root', root, 'update', concept('child'), '--input', '-'],
+      JSON.stringify({ set: { 'handoff.lineage': parentMeta.items[0].meta.handoff.lineage } }))
     const changed = await readFile(childPath, 'utf8')
     await assert.rejects(child.call('handoff_edit', { edits: [{ old_text: 'Child', new_text: 'Wrong' }] }), /does not own/)
     await assert.rejects(child.call('handoff_write', { body: 'Wrong owner' }), /different handoff lineage/)

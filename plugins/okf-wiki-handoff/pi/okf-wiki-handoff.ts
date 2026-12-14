@@ -13,7 +13,7 @@ import { HISTORY_TOOLS, historyNoteIndex, runHistoryTool } from '../shared/core/
 import type { HistoryToolName, Locator } from '../shared/core/okf-wiki-handoff/history.ts'
 import { canWriteLineage, childLineage, rootLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
 import type { HandoffLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
-import { EDITS_PROPERTY, editNote, ensureNote, lineageIndex, MAX_SEARCH_RESULTS, NOTE_CONTENT, NOTE_UPKEEP, noteText, noteTitle, parseEdits, readNote, readNoteMetadata, savedText, searchNotesText, writeNote } from '../shared/core/okf-wiki-handoff/notes.ts'
+import { EDITS_PROPERTY, editNote, ensureNote, lineageIndex, MAX_SEARCH_RESULTS, NOTE_CONTENT, NOTE_UPKEEP, noteText, parseEdits, readNote, readNoteMetadata, savedText, searchNotesText, writeNote } from '../shared/core/okf-wiki-handoff/notes.ts'
 import type { LineageIndex, Store } from '../shared/core/okf-wiki-handoff/notes.ts'
 import { locateOkf, OKF_MIN_VERSION, OKF_SOURCE } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
 import type { OkfCommand } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
@@ -241,13 +241,15 @@ export default function (pi: ExtensionAPI) {
   ) {
     const concept = currentConcept(ctx)
     const lineage = await establishLineage(ctx)
-    const current = (await readNote(store, concept))?.body.trim() ?? ''
+    const checked = await readNoteMetadata(store, concept)
+    if (!checked || !canWriteLineage(lineage, checked.lineage)) throw new Error('This session does not own its handoff note.')
+    const current = (await readNote(store, concept, checked))?.body.trim() ?? ''
     const fresh = options.tokens !== undefined && noteBaseline !== undefined && options.tokens - noteBaseline < FRESH_TOKENS
     if (current && fresh && !options.instructions?.trim()) return { body: current, usage: undefined }
 
     try {
       const plan = await refreshNote(ctx, projection, { ...options, current, context: maintenanceContext })
-      await save(concept, { ...plan, lineage })
+      await save(concept, { ...plan, lineage, checked })
       return plan
     } catch (error) {
       if (!current || options.signal?.aborted) throw error
@@ -481,7 +483,7 @@ export default function (pi: ExtensionAPI) {
           throw new Error('This session does not own its handoff note.')
         }
 
-        return editNote(store, concept, edits)
+        return editNote(store, concept, edits, target)
       })
       noteUpdated(ctx)
 
@@ -535,17 +537,7 @@ export default function (pi: ExtensionAPI) {
         const principal = await establishLineage(ctx)
         const index = await historyNoteIndex(store, `${HANDOFF_DIR}/${piProjectKey(ctx.cwd)}`, ctx.sessionManager.getSessionId(), name, input, piSessionSlug)
 
-        return toolText(await runHistoryTool(name, host, locatorFor(ctx, index, principal, signal), input, async (id, _key) => {
-          if (!okf) return ''
-          const entry = [...index.byConcept].find(([, candidate]) =>
-            candidate.transcript.kind === 'pi' &&
-            candidate.transcript.session_id === id &&
-            candidate.transcript.agent_id === undefined &&
-            index.canReadTranscript(principal, id),
-          )
-
-          return entry === undefined ? '' : noteTitle(store, entry[0])
-        }))
+        return toolText(await runHistoryTool(name, host, locatorFor(ctx, index, principal, signal), input, async id => index.titleOf(principal, id)))
       },
     })
   }

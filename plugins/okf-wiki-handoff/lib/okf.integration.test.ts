@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import { HANDOFF_TAG } from '../shared/core/okf-wiki-handoff/common.ts'
-import { searchNotesText } from '../shared/core/okf-wiki-handoff/notes.ts'
+import { rootLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
+import { noteText, readNoteMetadata, searchNotesText, writeNote } from '../shared/core/okf-wiki-handoff/notes.ts'
 import type { Store } from '../shared/core/okf-wiki-handoff/notes.ts'
 import { locateOkf } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
 import { createNodeHost, runCommand } from './node-host.ts'
@@ -40,10 +43,10 @@ after(async () => {
   if (root !== undefined) await rm(root, { recursive: true, force: true })
 })
 
-test('real CLI keeps full-search arrays and paginated envelopes distinct', async () => {
-  const full = await store.host.okf(['--root', store.root, 'search', 'needle', '--tag', HANDOFF_TAG, '--with-matches'])
-  assert.ok(Array.isArray(full))
-  assert.equal(full.length, 502)
+test('real CLI uses the same envelope for full and paginated searches', async () => {
+  const full = await store.host.okf(['--root', store.root, 'search', 'needle', '--tag', HANDOFF_TAG, '--fields', 'id,matches'])
+  assert.ok(full !== null && typeof full === 'object' && 'items' in full && Array.isArray(full.items))
+  assert.equal(full.items.length, 502)
   const page = await store.host.okf(['--root', store.root, 'search', 'needle', '--tag', HANDOFF_TAG, '--limit', '1'])
   assert.ok(page !== null && typeof page === 'object' && 'items' in page && Array.isArray(page.items))
   assert.equal(page.items.length, 1)
@@ -71,4 +74,44 @@ test('reports no matches from the real CLI', async () => {
   const text = await searchNotesText(store, 'handoff/current', 'no-such-search-term', 20)
 
   assert.equal(text, 'No handoff note of this project matches "no-such-search-term".')
+})
+
+test('MCP creates, edits, replaces and finds a note in a temporary Claude bundle', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'okf-mcp-'))
+  try {
+    const requests = [
+      ['handoff_write', { title: 'Original', body: 'First state' }],
+      ['handoff_edit', { edits: [{ old_text: 'First', new_text: 'Second' }] }],
+      ['handoff_read', {}],
+      ['handoff_write', { title: 'Revised', body: 'Final state' }],
+      ['handoff_search', { query: 'Final' }],
+    ] as const
+    const input = requests.map(([name, params], id) => JSON.stringify({
+      jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: { note: 'project/session', ...params } },
+    })).join('\n')
+    const script = fileURLToPath(new URL('../scripts/okf_handoff.ts', import.meta.url))
+    const child = spawnSync(process.execPath, [script, 'mcp', '--host', 'claude'], {
+      env: { ...process.env, CLAUDE_CONFIG_DIR: dir }, input, encoding: 'utf8', timeout: 30_000,
+    })
+    assert.equal(child.status, 0, child.stderr)
+    const responses = child.stdout.trim().split('\n').map(line => JSON.parse(line).result)
+    assert.equal(responses.length, requests.length)
+    for (const result of responses) assert.ok(!result.isError, result.content[0].text)
+    assert.match(responses[2].content[0].text, /Original\)\n\nSecond state/)
+    assert.match(responses[4].content[0].text, /Revised[\s\S]*Final state/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a stale permission check cannot expose or replace a later revision', async () => {
+  const concept = 'handoff/guard/session'
+  const lineage = rootLineage('pi', 'session')
+  await writeNote(store, concept, { body: 'Before', lineage })
+  const checked = await readNoteMetadata(store, concept)
+  assert.ok(checked)
+  await writeNote(store, concept, { body: 'After', lineage })
+  await assert.rejects(noteText(store, concept, lineage, checked), /IDENTITY_MISMATCH/)
+  await assert.rejects(writeNote(store, concept, { body: 'Lost update', lineage, checked }), /IDENTITY_MISMATCH/)
+  assert.match(await noteText(store, concept, lineage), /After/)
 })

@@ -22,42 +22,32 @@ function fakeStore(notes: Record<string, NoteRecord>, calls: string[][] = []): S
     note.metadata = { tags: [HANDOFF_TAG], ...note.metadata }
   }
   const host: Host = {
-    async okf(args) {
-      calls.push([...args])
+    async okf(args, stdin) {
       const command = args[2]
+      const page = (items: unknown[]) => ({ items, has_more: false, next_offset: null })
+      const row = (id: string) => {
+        const note = notes[id]
+        if (!note) throw new Error('missing concept')
+
+        return { id, identity: `identity-${id}`, meta: note.metadata }
+      }
+      if (command === 'get' && args[3] === '--input') {
+        const request = JSON.parse(stdin!).items as { id: string; identity: string }[]
+        calls.push([...args, ...request.map(item => item.id)])
+
+        return page(request.map(({ id, identity }) => {
+          assert.equal(identity, row(id).identity)
+
+          return { id, identity, body: notes[id].body }
+        }))
+      }
+      calls.push([...args])
       if (command === 'list') {
-        return Object.entries(notes)
-          .filter(([id, note]) => id.startsWith(`${args[3]}/`) && (note.metadata.tags as string[]).includes(HANDOFF_TAG))
-          .map(([id]) => ({ id }))
+        return page(Object.keys(notes)
+          .filter(id => id.startsWith(`${args[3]}/`) && (notes[id].metadata.tags as string[]).includes(HANDOFF_TAG))
+          .map(row))
       }
-      if (command === 'meta' && args[3] === 'get') {
-        const note = notes[String(args[4])]
-        if (note === undefined) throw new Error('missing concept')
-        const key = args[5]
-        if (key === undefined) return note.metadata
-        const value = note.metadata[String(key)]
-        if (value === undefined) throw new Error('missing metadata')
-        return value
-      }
-      if (command === 'meta' && args[3] === 'set') {
-        const note = notes[String(args[4])]
-        if (note === undefined) throw new Error('missing concept')
-        const key = String(args[5])
-        if (key === 'handoff.lineage') {
-          note.metadata.handoff = { lineage: JSON.parse(String(args[6])) }
-        } else {
-          note.metadata[key] = JSON.parse(String(args[6]))
-        }
-        return { changed: true }
-      }
-      if (command === 'body' && args[3] === 'get') {
-        const note = notes[String(args[4])]
-        if (note === undefined) throw new Error('missing concept')
-        return { identity: `identity-${String(args[4])}`, body: note.body }
-      }
-      if (command === 'search') {
-        throw new Error('ACL searches must not run a bundle-wide search')
-      }
+      if (command === 'get') return page([row(args[3])])
       throw new Error(`unexpected okf call: ${args.join(' ')}`)
     },
     async exists() { return true },
@@ -116,7 +106,7 @@ test('ensureLineage refuses to overwrite an existing different identity', async 
   }, calls)
 
   await assert.rejects(ensureLineage(store, 'handoff/project/root', root), /different handoff lineage/)
-  assert.equal(calls.some(args => args[2] === 'meta' && args[3] === 'set'), false)
+  assert.equal(calls.some(args => args[2] === 'update'), false)
 })
 
 test('ensureLineage does not overwrite metadata when reading it fails', async () => {
@@ -128,14 +118,14 @@ test('ensureLineage does not overwrite metadata when reading it fails', async ()
       ...base.host,
       async okf(args) {
         calls.push([...args])
-        if (args[2] === 'meta' && args[3] === 'get') throw new Error('metadata read failed')
+        if (args[2] === 'get') throw new Error('metadata read failed')
         throw new Error('unexpected mutation')
       },
     },
   }
 
   await assert.rejects(ensureLineage(store, 'handoff/project/root', rootLineage('pi', 'root')), /metadata read failed/)
-  assert.equal(calls.some(args => args[2] === 'meta' && args[3] === 'set'), false)
+  assert.equal(calls.some(args => args[2] === 'update'), false)
 })
 
 test('ACL note search reads only allowed bodies and reuses scoped metadata', async () => {
@@ -169,9 +159,9 @@ test('ACL note search reads only allowed bodies and reuses scoped metadata', asy
   assert.match(text, /allowed/)
   assert.match(text, /needle is visible/)
   assert.doesNotMatch(text, /denied|hidden/i)
-  assert.equal(calls.some(args => args[2] === 'body' && args.includes('handoff/project/denied')), false)
+  assert.equal(calls.some(args => args[3] === '--input' && args.includes('handoff/project/denied')), false)
   assert.equal(calls.some(args => args.includes('handoff/elsewhere/other')), false)
-  assert.equal(calls.filter(args => args[2] === 'meta' && args.includes('handoff/project/allowed')).length, 1)
+  assert.deepEqual(calls.map(args => args[2]), ['list', 'get'])
   assert.equal(calls.some(args => args[2] === 'search'), false)
 })
 
@@ -200,7 +190,7 @@ test('a single-note read ignores unrelated notes and reads its metadata once', a
 
   assert.equal(await noteText(store, 'handoff/project/current', lineage), 'project/current (Task)\n\nCurrent state.')
   assert.equal(calls.length, 2)
-  assert.ok(calls.every(args => args[4] === 'handoff/project/current'))
+  assert.ok(calls.every(args => args.includes('handoff/project/current')))
 })
 
 test('direct note reads keep lineage isolation and never read denied bodies', async () => {
@@ -219,7 +209,7 @@ test('direct note reads keep lineage isolation and never read denied bodies', as
   }
   for (const lineage of [root, sibling]) {
     await assert.rejects(noteText(store, `handoff/project/${lineage.session_id}`, child), /not readable/)
-    assert.equal(calls.some(args => args[2] === 'body' && args[4] === `handoff/project/${lineage.session_id}`), false)
+    assert.equal(calls.some(args => args[3] === '--input' && args.includes(`handoff/project/${lineage.session_id}`)), false)
   }
 })
 
@@ -235,7 +225,7 @@ test('missing, malformed, untagged and unreadable metadata cannot authorize a bo
   for (const slug of ['missing-lineage', 'malformed', 'untagged', 'absent']) {
     await assert.rejects(noteText(store, `handoff/project/${slug}`, lineage), /not readable/)
   }
-  assert.equal(calls.some(args => args[2] === 'body'), false)
+  assert.equal(calls.some(args => args[3] === '--input'), false)
 })
 
 test('a later read observes changed metadata rather than a cached permission', async () => {
@@ -263,7 +253,7 @@ test('search denies invalid metadata and ranks all-project matches before limiti
   assert.match(text, /other\/top/)
   assert.match(text, /1 more notes/)
   assert.doesNotMatch(text, /missing|broken|must not be read/)
-  assert.equal(calls.some(args => args[2] === 'body' && ['handoff/project/missing', 'handoff/project/broken'].includes(args[4])), false)
+  assert.equal(calls.some(args => args[3] === '--input' && args.some(arg => ['handoff/project/missing', 'handoff/project/broken'].includes(arg))), false)
 })
 
 test('overlapping searches share the CLI limit across stores', async () => {
@@ -317,7 +307,7 @@ test('history indexes only the requested session family or project', async () =>
   calls.length = 0
   const named = await historyNoteIndex(store, 'handoff/project', 'root', 'history_read', { session: 'other' })
   assert.equal(named.canReadTranscript(root, 'other'), true)
-  assert.equal(calls.some(args => args[2] === 'meta' && args[4].startsWith('handoff/project/')), false)
+  assert.equal(calls.some(args => args[2] === 'get'), false)
 
   calls.length = 0
   const project = await historyNoteIndex(store, 'handoff/project', 'root', 'history_list', { session: 'all' })

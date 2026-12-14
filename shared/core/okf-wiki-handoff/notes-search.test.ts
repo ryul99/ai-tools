@@ -8,7 +8,9 @@ function storeWithSearch(results: unknown): Store {
   return {
     root: '/bundle', generatedBy: 'test',
     host: {
-      async okf() { return results },
+      async okf() {
+        return Array.isArray(results) ? { items: results, has_more: false, next_offset: null } : results
+      },
       async exists() { return true },
       async mtimeMs() { return undefined },
       async list() { return [] },
@@ -21,7 +23,7 @@ function storeWithSearch(results: unknown): Store {
 }
 
 const item = {
-  id: 'handoff/project/session', title: 'Search task', match_count: 2,
+  id: 'handoff/project/session', meta: { title: 'Search task' }, match_count: 2,
   matches: [
     { field: 'title', excerpt: 'Search task', line: null },
     { field: 'body', excerpt: 'needle in the note', line: 12 },
@@ -29,7 +31,7 @@ const item = {
 }
 
 test('renders unpaginated search results and preserves project scope', async () => {
-  const store = storeWithSearch([item, { ...item, id: 'handoff/other/session', title: 'Other project' }])
+  const store = storeWithSearch([item, { ...item, id: 'handoff/other/session', meta: { title: 'Other project' } }])
   const text = await searchNotesText(store, 'handoff/project', 'needle', 20)
 
   assert.match(text, /project\/session.*Search task/)
@@ -46,9 +48,9 @@ test('reports an empty result as no matches', async () => {
 
 test('applies the display limit after project filtering and counts remaining scoped notes', async () => {
   const store = storeWithSearch([
-    { ...item, id: 'handoff/other/session', title: 'Other project' },
+    { ...item, id: 'handoff/other/session', meta: { title: 'Other project' } },
     item,
-    { ...item, id: 'handoff/project/second', title: 'Second note' },
+    { ...item, id: 'handoff/project/second', meta: { title: 'Second note' } },
   ])
   const text = await searchNotesText(store, 'handoff/project', 'needle', 1)
 
@@ -58,7 +60,7 @@ test('applies the display limit after project filtering and counts remaining sco
 })
 
 for (const [name, results] of [
-  ['page object', { items: [item], has_more: false, next_offset: null }],
+  ['incomplete page', { items: [item], has_more: true, next_offset: 1 }],
   ['missing result', undefined],
   ['invalid item', [{ id: item.id }]],
   ['invalid ID', [{ ...item, id: 1 }]],

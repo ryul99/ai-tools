@@ -1,7 +1,7 @@
 // Shared by okf-wiki-handoff and okf-wiki-handoff-mod. Keep it free of host APIs so
 // Node, Pi, and the mod engine can run the same implementation.
 
-export const OKF_MIN_VERSION = '0.3.0'
+export const OKF_MIN_VERSION = '0.4.0'
 export const OKF_SOURCE = `git+https://github.com/ryul99/okf-wiki.git@v${OKF_MIN_VERSION}`
 
 const LOCATE_TIMEOUT_MS = 10_000
