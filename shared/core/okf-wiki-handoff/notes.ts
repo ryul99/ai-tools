@@ -30,7 +30,7 @@ export type Store = {
   host: Host
   root: string
   generatedBy: string
-  /** Revisions seen by this MCP server, never inferred from a hook or search. */
+  /** Revisions this client has read in full or saved. */
   observedIdentities?: Map<string, string>
 }
 
@@ -243,9 +243,13 @@ export async function writeNote(
     await createNote(store, concept, options, body)
 
     return text.length
-  } else if (options.lineage) {
-    identity = (await ensureLineage(store, concept, options.lineage)).identity
   } else {
+    if (options.lineage) {
+      const target = await readNoteMetadata(store, concept)
+      if (!target || !sameLineage(target.lineage, options.lineage)) {
+        throw new Error(`${noteName(concept)} belongs to a different handoff lineage.`)
+      }
+    }
     if (!observed) throw new Error('Use handoff_read before replacing an existing note.')
     identity = observed
   }
@@ -361,7 +365,9 @@ export async function noteText(store: Store, concept: string, principal?: Handof
     store.observedIdentities?.delete(concept)
     return `${noteName(concept)} has not been written yet.`
   }
-  store.observedIdentities?.set(concept, note.identity)
+  if (!principal || (target && sameLineage(principal, target.lineage))) {
+    store.observedIdentities?.set(concept, note.identity)
+  }
   const title = target ? metadataTitle(target.metadata) : note.title ?? ''
   const heading = title === '' ? noteName(concept) : `${noteName(concept)} (${title})`
 

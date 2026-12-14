@@ -202,7 +202,7 @@ test('a stale permission check cannot expose or replace a later revision', async
   await writeNote(store, concept, { body: 'Before', lineage })
   const checked = await readNoteMetadata(store, concept)
   assert.ok(checked)
-  await writeNote(store, concept, { body: 'After', lineage })
+  await writeNote(store, concept, { body: 'After', lineage, checked })
   await assert.rejects(noteText(store, concept, lineage, checked), /IDENTITY_MISMATCH.*[Rr]etry/)
   await assert.rejects(writeNote(store, concept, { body: 'Lost update', lineage, checked }), /IDENTITY_MISMATCH.*handoff_read.*merge/)
   assert.match(await noteText(store, concept, lineage), /After/)

@@ -11,7 +11,7 @@ import { Type } from 'typebox'
 import { BUNDLE_NAME, DEFAULT_REMIND_TOKENS, errorText, HANDOFF_DIR, isRecord, MARKER, nameConcept, noteConcept, noteName, parsePositive, projectKey, SLUG_PATTERN } from '../shared/core/okf-wiki-handoff/common.ts'
 import { HISTORY_TOOLS, historyNoteIndex, runHistoryTool } from '../shared/core/okf-wiki-handoff/history.ts'
 import type { HistoryToolName, Locator } from '../shared/core/okf-wiki-handoff/history.ts'
-import { canWriteLineage, childLineage, rootLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
+import { childLineage, rootLineage, sameLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
 import type { HandoffLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
 import { EDITS_PROPERTY, editNote, ensureNote, lineageIndex, MAX_SEARCH_RESULTS, NOTE_CONTENT, NOTE_UPKEEP, noteText, parseEdits, readNote, readNoteMetadata, savedText, searchNotesText, writeNote } from '../shared/core/okf-wiki-handoff/notes.ts'
 import type { LineageIndex, Store } from '../shared/core/okf-wiki-handoff/notes.ts'
@@ -128,12 +128,13 @@ async function parentSession(ctx: ExtensionContext): Promise<{ id: string; cwd?:
 }
 
 function toolText(text: string) {
+  return { content: [{ type: 'text' as const, text }], details: undefined }
+}
+
+function limitedText(text: string) {
   const truncated = truncateHead(text)
 
-  return {
-    content: [{ type: 'text' as const, text: truncated.content + (truncated.truncated ? '\n[Output truncated; narrow your request.]' : '') }],
-    details: undefined,
-  }
+  return toolText(truncated.truncated ? `${truncated.content}\n[Output truncated; narrow your request.]` : text)
 }
 
 function noteBody(text: string | undefined): string {
@@ -147,7 +148,9 @@ function noteBody(text: string | undefined): string {
 export default function (pi: ExtensionAPI) {
   let okf: OkfCommand | undefined
   let okfError = MISSING_OKF
+  const observedIdentities = new Map<string, string>()
   const store: Store = {
+    observedIdentities,
     host: createNodeHost(async () => okf),
     root: join(getAgentDir(), BUNDLE_NAME),
     generatedBy: `process:${ID}`,
@@ -234,6 +237,21 @@ export default function (pi: ExtensionAPI) {
     urgentSent = false
   }
 
+  async function ownedMetadata(concept: string, lineage: HandoffLineage) {
+    const checked = await readNoteMetadata(store, concept)
+    if (!checked || !sameLineage(lineage, checked.lineage)) throw new Error('This session does not own its handoff note.')
+
+    return checked
+  }
+
+  async function ownedNote(concept: string, lineage: HandoffLineage) {
+    const checked = await ownedMetadata(concept, lineage)
+    const note = await readNote(store, concept, checked)
+    if (!note) throw new Error('The handoff note was deleted.')
+
+    return { checked, body: note.body.trim() }
+  }
+
   async function noteForCompaction(
     ctx: ExtensionContext,
     projection: SessionProjection,
@@ -241,9 +259,7 @@ export default function (pi: ExtensionAPI) {
   ) {
     const concept = currentConcept(ctx)
     const lineage = await establishLineage(ctx)
-    const checked = await readNoteMetadata(store, concept)
-    if (!checked || !canWriteLineage(lineage, checked.lineage)) throw new Error('This session does not own its handoff note.')
-    const current = (await readNote(store, concept, checked))?.body.trim() ?? ''
+    const { checked, body: current } = await ownedNote(concept, lineage)
     const fresh = options.tokens !== undefined && noteBaseline !== undefined && options.tokens - noteBaseline < FRESH_TOKENS
     if (current && fresh && !options.instructions?.trim()) return { body: current, usage: undefined }
 
@@ -252,9 +268,13 @@ export default function (pi: ExtensionAPI) {
       await save(concept, { ...plan, lineage, checked })
       return plan
     } catch (error) {
-      if (!current || options.signal?.aborted) throw error
-      ctx.ui.notify(`${MARKER} Could not refresh the handoff note; using the saved note: ${errorText(error)}`, 'warning')
-      return { body: current, usage: undefined }
+      if (options.signal?.aborted) throw error
+      // The note or its owner may have changed while the model was working.
+      const latest = await ownedNote(concept, lineage)
+      if (!latest.body) throw error
+      const reason = latest.checked.identity === checked.identity ? errorText(error) : 'The note changed during compaction.'
+      ctx.ui.notify(`${MARKER} Using the latest saved note: ${reason}`, 'warning')
+      return { body: latest.body, usage: undefined }
     }
   }
 
@@ -268,6 +288,8 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.on('session_start', async (_event, ctx) => {
+    observedIdentities.clear()
+    currentLineage = undefined
     okf = undefined
     okfError = MISSING_OKF
     try {
@@ -306,6 +328,7 @@ export default function (pi: ExtensionAPI) {
     childExtensionRegistration = undefined
   })
   pi.on('session_tree', () => {
+    observedIdentities.clear()
     currentLineage = undefined
     maintenanceContext = undefined
     startWindow()
@@ -455,7 +478,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.registerTool({
     name: 'handoff_write', label: 'Write handoff note',
-    description: 'Replace the current Pi session note with up-to-date Markdown.',
+    description: 'Replace the current session note. Use handoff_read first if you have not read or saved it.',
     parameters: Type.Object({ body: Type.String(), title: Type.Optional(Type.String()) }),
     async execute(_id, params, _signal, _update, ctx) {
       requireOkf()
@@ -478,10 +501,7 @@ export default function (pi: ExtensionAPI) {
       const principal = await establishLineage(ctx)
       const edits = parseEdits(params.edits)
       const chars = await mutate(async () => {
-        const target = await readNoteMetadata(store, concept).catch(() => undefined)
-        if (target === undefined || !canWriteLineage(principal, target.lineage)) {
-          throw new Error('This session does not own its handoff note.')
-        }
+        const target = await ownedMetadata(concept, principal)
 
         return editNote(store, concept, edits, target)
       })
@@ -505,7 +525,7 @@ export default function (pi: ExtensionAPI) {
       }
 
       const principal = await establishLineage(ctx)
-      return toolText(await searchNotesText(
+      return limitedText(await searchNotesText(
         store,
         `${HANDOFF_DIR}/${piProjectKey(ctx.cwd)}`,
         query,
@@ -537,7 +557,7 @@ export default function (pi: ExtensionAPI) {
         const principal = await establishLineage(ctx)
         const index = await historyNoteIndex(store, `${HANDOFF_DIR}/${piProjectKey(ctx.cwd)}`, ctx.sessionManager.getSessionId(), name, input, piSessionSlug)
 
-        return toolText(await runHistoryTool(name, host, locatorFor(ctx, index, principal, signal), input, id => index.titleOf(principal, id)))
+        return limitedText(await runHistoryTool(name, host, locatorFor(ctx, index, principal, signal), input, id => index.titleOf(principal, id)))
       },
     })
   }
