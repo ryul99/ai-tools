@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -194,6 +194,25 @@ test('an edit on a newer revision requires a fresh read before replacement', asy
   assert.match(await b('handoff_read'), /Updated line\nAdded by A$/)
   await b('handoff_write', { body: 'Updated line\nAdded by A and B' })
   assert.match(await a('handoff_read'), /Added by A and B$/)
+})
+
+test('MCP does not treat denied access as confirmation of deletion', {
+  skip: process.platform === 'win32' || process.getuid?.() === 0,
+}, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'okf-mcp-'))
+  const project = join(dir, 'okf-handoff', 'handoff', 'project')
+  const call = mcpClient(t, dir, 'claude')
+  t.after(() => rm(dir, { recursive: true, force: true }))
+
+  await call('handoff_write', { body: 'Original' })
+  await chmod(project, 0o000)
+  try {
+    await assert.rejects(call('handoff_read'), /EACCES/)
+  } finally {
+    await chmod(project, 0o700)
+  }
+  await rm(join(project, 'session.md'))
+  await assert.rejects(call('handoff_write', { body: 'Stale' }), /handoff_read/)
 })
 
 test('MCP requires a read after deletion before recreating a note', async t => {

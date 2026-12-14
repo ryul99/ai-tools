@@ -114,6 +114,21 @@ test('Pi requires a read after deletion before recreating a note', () => withPiB
   assert.match(await session.call('handoff_read'), /Recreated$/)
 }))
 
+test('Pi preserves the observed revision when the note path is inaccessible', {
+  skip: process.platform === 'win32',
+}, () => withPiBundle(async directory => {
+  const session = agent('/project', 'session', join(directory, 'session.jsonl'))
+  await session.start()
+  await session.call('handoff_write', { body: 'Original' })
+  const project = (await session.call('handoff_read')).split('/')[0]
+  const folder = join(directory, 'okf-handoff', 'handoff', project)
+  await rm(folder, { recursive: true })
+  await writeFile(folder, 'Not a directory')
+  await assert.rejects(session.call('handoff_read'), /ENOTDIR/)
+  await rm(folder)
+  await assert.rejects(session.call('handoff_write', { body: 'Stale' }), /handoff_read/)
+}))
+
 test('Pi returns the entire handoff note beyond the usual tool output limits', () => withPiBundle(async directory => {
   const session = agent('/project', 'session', join(directory, 'session.jsonl'))
   await session.start()

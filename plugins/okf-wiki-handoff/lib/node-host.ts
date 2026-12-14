@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createReadStream } from 'node:fs'
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { lstat, readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
@@ -90,7 +90,16 @@ export function createNodeHost(getOkf: () => Promise<OkfCommand | undefined> = (
         throw new Error('okf returned invalid JSON')
       }
     },
-    exists: async path => (await stat(path).catch(() => undefined)) !== undefined,
+    async exists(path) {
+      try {
+        // A dangling symlink still occupies the note path.
+        await lstat(path)
+        return true
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false
+        throw error
+      }
+    },
     mtimeMs: async path => (await stat(path).catch(() => undefined))?.mtimeMs,
     async list(path) {
       const entries = await readdir(path, { withFileTypes: true }).catch(() => [])
