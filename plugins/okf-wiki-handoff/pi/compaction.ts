@@ -5,12 +5,11 @@ import type { AssistantMessage, Message, Model, ThinkingLevel } from '@earendil-
 import { isRecord, MARKER } from '../shared/core/okf-wiki-handoff/common.ts'
 import { NOTE_CONTENT } from '../shared/core/okf-wiki-handoff/notes.ts'
 
-export const FRESH_TOKENS = 10_000
 export const DEFAULT_MARGIN_PERCENT = 5
 export const CONTINUE_PROMPT = `${MARKER} The context was reset to your handoff note at your request. Continue the task from the note.`
 
 const TAIL_BUDGET_CHARS = 24_000
-const OUTPUT_TOKENS = 4_096
+const OUTPUT_TOKENS = 8_192
 
 function successfulAssistant(messages: readonly Message[]): AssistantMessage | undefined {
   return messages.toReversed().find((message): message is AssistantMessage =>

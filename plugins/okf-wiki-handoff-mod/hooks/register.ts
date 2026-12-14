@@ -12,6 +12,7 @@ import {
   agentConcept,
   errorText,
   handoffFolder,
+  isFreshForReset,
   isRecord,
   nameConcept,
   noteConcept,
@@ -67,8 +68,6 @@ import {
 const OKF_TIMEOUT_MS = 30_000
 const GENERATED_BY = `process:${PLUGIN}`
 const DEFAULT_MARGIN_PERCENT = 5
-/** A note updated within this many tokens of work counts as current. */
-const FRESH_TOKENS = 10_000
 const RESET_ATTEMPTS = 50
 const RESET_RETRY_MS = 200
 const DEFAULT_NOTE_SEARCH_LIMIT = 20
@@ -342,15 +341,6 @@ async function saveOwnerRecord($: EngineInterface, agentId: string | undefined, 
   }
 }
 
-async function ownerTokens($: EngineInterface, agentId: string | undefined): Promise<number | undefined> {
-  if (agentId !== undefined) {
-    return agentTokens($, agentId)
-  }
-  const { context } = await $.session.usage()
-
-  return context.tokens
-}
-
 async function accessState(
   $: EngineInterface,
   observations: NoteObservations,
@@ -582,15 +572,11 @@ async function replaceWithHandoff(
   const { place, owner } = state
   const record = await ownerRecord($, options.agentId)
   const { checked, body: current } = await ownedNote(place.store, owner.concept, owner.lineage)
-  const tokens = await ownerTokens($, options.agentId)
-  const since =
-    tokens !== undefined && record.noteTokens !== undefined
-      ? tokens - record.noteTokens
-      : Number.POSITIVE_INFINITY
+  const reuse = options.isReset && current !== '' && isFreshForReset((await $.session.usage()).context.tokens, record.noteTokens)
 
   let handoff = current
   let title: string | undefined
-  if (current === '' || since >= FRESH_TOKENS) {
+  if (!reuse) {
     const reply = await $.model.fork({
       prompt: plannerPrompt({
         note: noteName(owner.concept),

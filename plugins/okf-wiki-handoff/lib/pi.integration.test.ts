@@ -32,20 +32,15 @@ function agent(cwd: string, id: string, sessionFile: string, parentSession?: str
 
   return {
     start: () => events.get('session_start')!({}, ctx),
-    async compact(duringRefresh: () => Promise<unknown>) {
-      const event = {
-        preparation: { tokensBefore: 20_000, firstKeptEntryId: 'kept' },
-        customInstructions: 'Refresh the note',
-        signal: new AbortController().signal,
-      }
-      const result = await events.get('session_before_compact')!(event, {
+    async compact(reason: 'threshold' | 'manual' | 'new_context', duringRefresh?: () => Promise<unknown>) {
+      const compactCtx = {
         ...ctx,
         sessionManager: { ...ctx.sessionManager, buildSessionProjection: () => ({ entries: [], messages: [] }) },
         ui: { notify() {} },
         model: { maxTokens: 4096, contextWindow: 32000 },
         modelRegistry: {
           async complete() {
-            await duringRefresh()
+            await duringRefresh?.()
 
             return {
               stopReason: 'toolUse',
@@ -53,7 +48,18 @@ function agent(cwd: string, id: string, sessionFile: string, parentSession?: str
             }
           },
         },
-      }) as { compaction: { summary: string } } | undefined
+      }
+      if (reason === 'new_context') {
+        await this.call('new_context')
+        const result = await events.get('agent_before_settle')!({ outcome: 'completed', entries: [] }, compactCtx) as
+          { entries: { summary?: string }[] } | undefined
+        return result?.entries[0]?.summary
+      }
+      const result = await events.get('session_before_compact')!({
+        reason,
+        preparation: { tokensBefore: 100, firstKeptEntryId: 'kept' },
+        signal: new AbortController().signal,
+      }, compactCtx) as { compaction: { summary: string } } | undefined
 
       return result?.compaction.summary
     },
@@ -136,6 +142,19 @@ test('Pi returns the entire handoff note beyond the usual tool output limits', (
   assert.ok(text.endsWith(body))
 }))
 
+for (const reason of ['threshold', 'manual', 'new_context'] as const) {
+  test(`Pi ${reason} ${reason === 'new_context' ? 'reuses' : 'refreshes'} a recently written note`, () => withPiBundle(async directory => {
+    const session = agent('/project', 'session', join(directory, 'session.jsonl'))
+    await session.start()
+    await session.call('handoff_write', { body: 'Recent note' })
+
+    const summary = await session.compact(reason)
+    const expected = reason === 'new_context' ? 'Recent note' : 'Proposed summary'
+    assert.ok(summary?.includes(expected))
+    assert.ok((await session.call('handoff_read')).endsWith(expected))
+  }))
+}
+
 test('Pi compaction uses the latest authorized note after a conflicting save', () => withPiBundle(async directory => {
   const file = join(directory, 'session.jsonl')
   const a = agent('/project', 'session', file)
@@ -145,7 +164,7 @@ test('Pi compaction uses the latest authorized note after a conflicting save', (
   await b.start()
   await b.call('handoff_read')
 
-  const summary = await a.compact(() => b.call('handoff_write', { body: 'Latest note' }))
+  const summary = await a.compact('threshold', () => b.call('handoff_write', { body: 'Latest note' }))
   assert.ok(summary)
   assert.match(summary, /Latest note/)
   assert.doesNotMatch(summary, /Previous note|Proposed summary/)
@@ -193,7 +212,7 @@ test('Pi tools preserve ownership, scoped search and note updates with the real 
   assert.equal(await readFile(childPath, 'utf8'), before)
 
   const parentMeta = await host.okf(['--root', root, 'get', concept('parent'), '--fields', 'meta.handoff']) as { items: { meta: { handoff: { lineage: unknown } } }[] }
-  const summary = await child.compact(() => host.okf(['--root', root, 'update', concept('child'), '--input', '-'],
+  const summary = await child.compact('threshold', () => host.okf(['--root', root, 'update', concept('child'), '--input', '-'],
     JSON.stringify({ set: { 'handoff.lineage': parentMeta.items[0].meta.handoff.lineage }, body: 'Private' })))
   assert.equal(summary, undefined)
   const changed = await readFile(childPath, 'utf8')

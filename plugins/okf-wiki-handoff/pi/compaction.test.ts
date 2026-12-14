@@ -18,7 +18,7 @@ const usage: Usage = {
 const physical = {
   provider: 'provider',
   id: 'physical',
-  maxTokens: 8_000,
+  maxTokens: 16_384,
   contextWindow: 100_000,
 } as Model<any>
 
@@ -94,7 +94,7 @@ test('refreshNote preserves the projected prefix and requests exactly one handof
   assert.equal(capture.context?.messages.length, prefix.length + 1)
   assert.match(String(capture.context?.messages.at(-1)?.content), /Call handoff_write exactly once/)
   assert.deepEqual(capture.options, {
-    maxTokens: 4_096,
+    maxTokens: 8_192,
     signal: undefined,
     reasoning: 'high',
     sessionId: 'session-1',

@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
+import { RESET_INSTRUCTIONS } from './handoff'
+
 type StoredNote = { metadata: Record<string, unknown>; body: string; identity: string }
 
 type ProcessInput = { argv: string[]; init?: { stdin?: string }; stdin?: string; options?: { stdin?: string } }
@@ -296,6 +298,31 @@ describe('lineage lifecycle', () => {
     await $.tool.call({ tool: WRITE_TOOL, body: 'Parent' } as never)
     expect([...notes.values()][0]!.body.trim()).toBe('Parent')
   })
+
+  for (const trigger of ['automatic', 'manual', 'new_context']) {
+    test(`${trigger} ${trigger === 'new_context' ? 'reuses' : 'refreshes'} a recently written note`, async ($, on) => {
+      const { notes } = fakeHost(on)
+      on('session.start', ($, e) => ({ cwd: e.cwd }))
+      on('session.compact', ($, e) => ({ messages: e.messages }))
+      on('model.fork', () => ({
+        value: { isAnswered: true, text: '{"title":"Task","handoff":"Updated note"}' },
+      }))
+      await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+      await $.tool.call({ tool: WRITE_TOOL, body: 'Recent note' } as never)
+      const reset = trigger === 'new_context'
+      if (reset) await $.tool.call({ tool: NEW_CONTEXT_TOOL } as never)
+
+      const result = await $.session.compact({
+        trigger: reset ? 'manual' : trigger,
+        instructions: reset ? RESET_INSTRUCTIONS : undefined,
+        messages: [{ role: 'user', text: 'request', toolUses: [] }],
+      } as never)
+
+      const expected = reset ? 'Recent note' : 'Updated note'
+      expect(result.messages?.[0]?.text).toContain(expected)
+      expect([...notes.values()][0]!.body.trim()).toBe(expected)
+    })
+  }
 
   test('compaction uses the latest owned note after a conflicting save', async ($, on) => {
     const { notes } = fakeHost(on)

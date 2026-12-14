@@ -8,7 +8,7 @@ import type { ExtensionAPI, ExtensionContext, SessionProjection } from '@earendi
 import type { Message } from '@earendil-works/pi-ai'
 import { Type } from 'typebox'
 
-import { BUNDLE_NAME, DEFAULT_REMIND_TOKENS, errorText, HANDOFF_DIR, isRecord, MARKER, nameConcept, noteConcept, noteName, parsePositive, projectKey, SLUG_PATTERN } from '../shared/core/okf-wiki-handoff/common.ts'
+import { BUNDLE_NAME, DEFAULT_REMIND_TOKENS, errorText, HANDOFF_DIR, isFreshForReset, isRecord, MARKER, nameConcept, noteConcept, noteName, parsePositive, projectKey, SLUG_PATTERN } from '../shared/core/okf-wiki-handoff/common.ts'
 import { HISTORY_TOOLS, historyNoteIndex, runHistoryTool } from '../shared/core/okf-wiki-handoff/history.ts'
 import type { HistoryToolName, Locator } from '../shared/core/okf-wiki-handoff/history.ts'
 import { childLineage, rootLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
@@ -19,7 +19,7 @@ import { locateOkf, OKF_MIN_VERSION, OKF_SOURCE } from '../shared/core/okf-wiki-
 import type { OkfCommand } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
 import { createNodeHost, runCommand } from '../lib/node-host.ts'
 
-import { CONTINUE_PROMPT, DEFAULT_MARGIN_PERCENT, FRESH_TOKENS, handoffSummary, keptHistory, refreshNote } from './compaction.ts'
+import { CONTINUE_PROMPT, DEFAULT_MARGIN_PERCENT, handoffSummary, keptHistory, refreshNote } from './compaction.ts'
 
 const ID = 'okf-wiki-handoff'
 const MISSING_OKF = `Install okf ${OKF_MIN_VERSION} or newer with \`uv tool install ${OKF_SOURCE}\`, then reload Pi to enable handoff notes.`
@@ -240,13 +240,14 @@ export default function (pi: ExtensionAPI) {
   async function noteForCompaction(
     ctx: ExtensionContext,
     projection: SessionProjection,
-    options: { tokens?: number; instructions?: string; signal?: AbortSignal },
+    options: { isReset: boolean; instructions?: string; signal?: AbortSignal },
   ) {
     const concept = currentConcept(ctx)
     const lineage = await establishLineage(ctx)
     const { checked, body: current } = await ownedNote(store, concept, lineage)
-    const fresh = options.tokens !== undefined && noteBaseline !== undefined && options.tokens - noteBaseline < FRESH_TOKENS
-    if (current && fresh && !options.instructions?.trim()) return { body: current, usage: undefined }
+    if (options.isReset && current && isFreshForReset(ctx.getContextUsage()?.tokens ?? undefined, noteBaseline)) {
+      return { body: current, usage: undefined }
+    }
 
     try {
       const plan = await refreshNote(ctx, projection, { ...options, current, context: maintenanceContext })
@@ -356,7 +357,7 @@ export default function (pi: ExtensionAPI) {
       const projection = ctx.sessionManager.buildSessionProjection()
       const { tokensBefore, firstKeptEntryId } = event.preparation
       const note = await noteForCompaction(ctx, projection, {
-        tokens: tokensBefore, instructions: event.customInstructions, signal: event.signal,
+        isReset: false, instructions: event.customInstructions, signal: event.signal,
       })
       event.signal.throwIfAborted()
       const kept = keptHistory(projection, firstKeptEntryId, ctx.model?.contextWindow)
@@ -376,7 +377,7 @@ export default function (pi: ExtensionAPI) {
     try {
       const signal = ctx.signal
       const note = await noteForCompaction(ctx, ctx.sessionManager.buildSessionProjection(), {
-        tokens: ctx.getContextUsage()?.tokens ?? undefined, signal,
+        isReset: true, signal,
       })
       signal?.throwIfAborted()
       startWindow()

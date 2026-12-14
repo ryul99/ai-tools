@@ -13,10 +13,13 @@ See [installation](../../README.md#installation) and the standard plugin's
 
 - Main and subagent notes are created from the start and follow the standard
   plugin's [access rules](../okf-wiki-handoff/README.md#storage-and-access).
-- Automatic compaction and `/compact` use the corresponding agent's note.
-  If no usable note is available, normal compaction runs with a notice.
+- Automatic compaction and `/compact` always ask the model to update the
+  corresponding agent's note. If no usable note is available, normal
+  compaction runs with a notice.
 - The main agent can request `new_context` near the context limit. It runs
-  after the turn ends; interruption or session exit cancels it.
+  after the turn ends; interruption or session exit cancels it. Only
+  `new_context` can skip the model request when the note is nonempty and
+  context usage has grown by fewer than 10,000 tokens since the last update.
 - If `/goal` or another hook keeps the turn running, automatic compaction
   takes over.
 - Subagent `new_context` is disabled: Claude Code 2.1.345 cannot target
