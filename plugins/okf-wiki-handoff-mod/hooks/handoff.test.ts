@@ -13,15 +13,15 @@ describe('handoff lifecycle copy', () => {
   test('main guidance says subagents keep separate notes with the same lifecycle', () => {
     const text = guidanceSection({ note: 'project/session' })
 
-    expect(text).toContain('Each subagent keeps a separate note')
-    expect(text).toContain('same note-based automatic compaction lifecycle')
+    expect(text).toContain('project/session')
+    expect(text).toContain('Each subagent resumes from its own note')
   })
 
   test('subagent guidance grants only its own note and states the host reset limitation', () => {
     const text = agentGuidance({ note: 'project/session/agent-child', agentId: 'child' })
 
     expect(text).toContain('your own handoff note')
-    expect(text).toContain(`cannot proactively target a subagent conversation with \`${toolId(TOOL.newContext)}\``)
+    expect(text).toContain(`Subagents cannot call \`${toolId(TOOL.newContext)}\``)
     expect(text).not.toContain("main agent's note")
   })
 

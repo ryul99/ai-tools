@@ -1,7 +1,7 @@
 import type { SessionMessage } from 'claude-code'
 
-import { MARKER, clip, isRecord } from '../shared/core/okf-wiki-handoff/common.ts'
-import { NOTE_CONTENT, NOTE_STEWARDSHIP, NOTE_UPKEEP } from '../shared/core/okf-wiki-handoff/notes.ts'
+import { MARKER, isRecord } from '../shared/core/okf-wiki-handoff/common.ts'
+import { handoffPrompt, NOTE_CONTENT, NOTE_STEWARDSHIP, NOTE_UPKEEP } from '../shared/core/okf-wiki-handoff/notes.ts'
 
 export const PLUGIN = 'okf-wiki-handoff-mod'
 export const SECTION_ID = `${PLUGIN}:handoff`
@@ -23,19 +23,8 @@ export function toolId<Name extends string>(name: Name): `mcp__${typeof PLUGIN}_
 }
 
 const TAIL_BUDGET_CHARS = 24_000
-const RECENT_RESULTS_CHARS = 8_000
 
 export type Plan = { title: string; handoff: string }
-
-export const PLAN_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    title: { type: 'string' },
-    handoff: { type: 'string' },
-  },
-  required: ['title', 'handoff'],
-}
 
 export const RESET_INSTRUCTIONS = `${MARKER} new_context`
 
@@ -44,49 +33,28 @@ export const CONTINUE_PROMPT = `${MARKER} The context was reset to your handoff 
 export function guidanceSection(options: { note: string }): string {
   return `# Context management
 
-This session keeps a handoff note, \`${options.note}\`. When the context is reset or compacted, the conversation is replaced by this note, while the original messages stay in the session's transcript. Each subagent keeps a separate note and follows the same note-based automatic compaction lifecycle.
+After compaction, you resume from \`${options.note}\`. The original messages stay in the transcript. Each subagent resumes from its own note.
 
-- Keep the note current as you work, in the language of the conversation. ${NOTE_UPKEEP} ${NOTE_STEWARDSHIP}
+- Keep the note in the conversation's language. ${NOTE_UPKEEP} ${NOTE_STEWARDSHIP}
 - ${NOTE_CONTENT}
-- Plan long steps against \`${toolId(TOOL.remaining)}\`. In the main session, when little context remains or at a natural checkpoint late in the window, bring the note up to date and call \`${toolId(TOOL.newContext)}\`, so that the window changes at a point you chose. Claude Code cannot proactively target a subagent conversation, so a subagent keeps its own note current for automatic compaction.`
+- Check \`${toolId(TOOL.remaining)}\` before long steps. When space runs low, update the note at a good stopping point. Then call \`${toolId(TOOL.newContext)}\` in the main session. Subagents keep working until automatic compaction.`
 }
 
 /** Given to a subagent once its work runs long, after its note was already created at first use. */
 export function agentGuidance(options: { note: string; agentId: string }): string {
-  return `${MARKER} Your work as a subagent has run long. Keep your own handoff note, \`${options.note}\`, current with \`${toolId(TOOL.write)}\` and \`${toolId(TOOL.edit)}\`. ${NOTE_UPKEEP} ${NOTE_CONTENT} Here the person is the agent that started you, and your final answer still goes to it. You can read your own original messages with \`${toolId(TOOL.historyRead)}\` and agent "${options.agentId}". Automatic compaction replaces your conversation with this note; Claude Code cannot proactively target a subagent conversation with \`${toolId(TOOL.newContext)}\`.`
+  return `${MARKER} Keep your own handoff note, \`${options.note}\`, current with \`${toolId(TOOL.write)}\` and \`${toolId(TOOL.edit)}\`. Write in the conversation's language. Only this note carries over after compaction. ${NOTE_UPKEEP} ${NOTE_CONTENT} Treat the parent agent as the user and send it your final answer. Read past messages with \`${toolId(TOOL.historyRead)}\` and agent "${options.agentId}". Subagents cannot call \`${toolId(TOOL.newContext)}\`.`
 }
 
 export function plannerPrompt(options: {
-  note: string
   current: string
   instructions: string | undefined
   recentResults: string | undefined
 }): string {
-  const current =
-    options.current === ''
-      ? 'You have not written the note yet.'
-      : `This is the note as you last wrote it; it may be behind the conversation:\n<handoff-note>\n${options.current}\n</handoff-note>`
-  const instructions =
-    options.instructions === undefined || options.instructions.trim() === ''
-      ? ''
-      : `\nThe person asked this compaction to keep or stress: ${options.instructions.trim()}\n`
-  const recent =
-    options.recentResults === undefined
-      ? ''
-      : `\nThese tool results arrived after the last request above, so they may be missing from it:\n<recent-tool-results>\n${options.recentResults}\n</recent-tool-results>\n`
-
-  return `This message comes from the ${PLUGIN} plugin, not from the user. The context window is full, so the conversation above is about to be replaced by your handoff note \`${options.note}\`. Set the task aside and answer only with the note, brought up to date with the whole conversation.
-
-${current}
-
-After this you continue the work with only the note, the person's latest request and the most recent messages. Anything the note leaves out has to be looked up again in the transcript, so write it for yourself.
-
-Reply with one JSON object and nothing else: no prose and no code fence. It must match this JSON Schema:
-${JSON.stringify(PLAN_SCHEMA)}
-
-- "title": a short title for the task.
-- "handoff": the whole note, in Markdown in the language of the conversation. ${NOTE_CONTENT}
-${instructions}${recent}`
+  return [
+    `${MARKER} ${handoffPrompt(options.current, options.instructions)}`,
+    options.recentResults && `Latest tool results:\n<recent-tool-results>\n${options.recentResults}\n</recent-tool-results>`,
+    'Return only JSON with two string fields: "title" (short task title) and "handoff" (full note).',
+  ].filter(Boolean).join('\n\n')
 }
 
 export function parsePlan(reply: string): Plan | undefined {
@@ -162,11 +130,10 @@ export function recentToolResults(messages: readonly SessionMessage[]): string |
   if (results.length === 0) {
     return undefined
   }
-  const text = results
+
+  return results
     .map(result => `[${result.isError ? 'error' : 'result'}] ${result.text}`)
     .join('\n')
-
-  return clip(text, RECENT_RESULTS_CHARS)
 }
 
 /** The session guidance, always in the system prompt, already names the note and how to keep it and look behind it. */

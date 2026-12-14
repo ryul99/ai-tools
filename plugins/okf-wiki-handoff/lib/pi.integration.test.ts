@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import type { ExtensionAPI, ExtensionContext, ToolDefinition } from '@earendil-works/pi-coding-agent'
+import { SessionManager } from '@earendil-works/pi-coding-agent'
+import type { CompactionResult, ExtensionAPI, ExtensionContext, ToolDefinition } from '@earendil-works/pi-coding-agent'
 
 import handoff from '../pi/okf-wiki-handoff.ts'
 import { HANDOFF_TAG } from '../shared/core/okf-wiki-handoff/common.ts'
@@ -14,6 +15,7 @@ import { createNodeHost, runCommand } from './node-host.ts'
 function agent(cwd: string, id: string, sessionFile: string, parentSession?: string) {
   const tools = new Map<string, ToolDefinition<any>>()
   const events = new Map<string, (...args: any[]) => unknown>()
+  const history = SessionManager.inMemory(cwd)
   const ctx = {
     cwd,
     hasUI: false,
@@ -32,10 +34,12 @@ function agent(cwd: string, id: string, sessionFile: string, parentSession?: str
 
   return {
     start: () => events.get('session_start')!({}, ctx),
+    history,
     async compact(reason: 'threshold' | 'manual' | 'new_context', duringRefresh?: () => Promise<unknown>) {
+      const firstKeptEntryId = history.appendMessage({ role: 'user', content: 'Latest request', timestamp: 1 })
       const compactCtx = {
         ...ctx,
-        sessionManager: { ...ctx.sessionManager, buildSessionProjection: () => ({ entries: [], messages: [] }) },
+        sessionManager: { ...ctx.sessionManager, buildSessionProjection: () => history.buildSessionProjection() },
         ui: { notify() {} },
         model: { maxTokens: 4096, contextWindow: 32000 },
         modelRegistry: {
@@ -57,11 +61,14 @@ function agent(cwd: string, id: string, sessionFile: string, parentSession?: str
       }
       const result = await events.get('session_before_compact')!({
         reason,
-        preparation: { tokensBefore: 100, firstKeptEntryId: 'kept' },
+        preparation: { tokensBefore: 100, firstKeptEntryId },
         signal: new AbortController().signal,
-      }, compactCtx) as { compaction: { summary: string } } | undefined
+      }, compactCtx) as { compaction: CompactionResult } | undefined
+      if (!result) return undefined
+      const { summary, firstKeptEntryId: boundary, tokensBefore } = result.compaction
+      history.appendCompaction(summary, boundary, tokensBefore)
 
-      return result?.compaction.summary
+      return summary
     },
     async call(name: string, input: Record<string, unknown> = {}) {
       const result = await tools.get(name)!.execute(
@@ -150,10 +157,28 @@ for (const reason of ['threshold', 'manual', 'new_context'] as const) {
 
     const summary = await session.compact(reason)
     const expected = reason === 'new_context' ? 'Recent note' : 'Proposed summary'
-    assert.ok(summary?.includes(expected))
+    assert.ok(summary)
+    assert.ok(summary.includes(expected))
     assert.ok((await session.call('handoff_read')).endsWith(expected))
+    if (reason !== 'new_context') {
+      assert.doesNotMatch(summary, /Latest request|Recent note/)
+      assert.deepEqual(session.history.buildSessionProjection().messages.map(m => m.role), ['compactionSummary'])
+    }
   }))
 }
+
+test('Pi keeps recent messages on refresh failure and defers to Pi without a note', () => withPiBundle(async directory => {
+  const session = agent('/project', 'session', join(directory, 'session.jsonl'))
+  await session.start()
+  const fail = async () => { throw new Error('Model unavailable') }
+  assert.equal(await session.compact('manual', fail), undefined)
+
+  await session.call('handoff_write', { body: 'Saved note' })
+  const summary = await session.compact('threshold', fail)
+  assert.ok(summary)
+  assert.match(summary, /Saved note/)
+  assert.ok(session.history.buildSessionProjection().messages.some(m => m.role === 'user' && m.content === 'Latest request'))
+}))
 
 test('Pi compaction uses the latest authorized note after a conflicting save', () => withPiBundle(async directory => {
   const file = join(directory, 'session.jsonl')
@@ -167,6 +192,7 @@ test('Pi compaction uses the latest authorized note after a conflicting save', (
   const summary = await a.compact('threshold', () => b.call('handoff_write', { body: 'Latest note' }))
   assert.ok(summary)
   assert.match(summary, /Latest note/)
+  assert.ok(a.history.buildSessionProjection().messages.some(m => m.role === 'user' && m.content === 'Latest request'))
   assert.doesNotMatch(summary, /Previous note|Proposed summary/)
   assert.match(await b.call('handoff_read'), /Latest note$/)
 }))

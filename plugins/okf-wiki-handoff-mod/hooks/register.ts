@@ -575,47 +575,44 @@ async function replaceWithHandoff(
   const reuse = options.isReset && current !== '' && isFreshForReset((await $.session.usage()).context.tokens, record.noteTokens)
 
   let handoff = current
-  let title: string | undefined
+  let refreshed = false
   if (!reuse) {
-    const reply = await $.model.fork({
-      prompt: plannerPrompt({
-        note: noteName(owner.concept),
-        current,
-        instructions: options.isReset ? undefined : e.instructions,
-        recentResults: recentToolResults(e.messages),
-      }),
-    })
-    const plan = reply.isAnswered ? parsePlan(reply.text) : undefined
-    if (plan !== undefined) {
+    try {
+      const reply = await $.model.fork({
+        prompt: plannerPrompt({
+          current,
+          instructions: options.isReset ? undefined : e.instructions,
+          recentResults: recentToolResults(e.messages),
+        }),
+      })
+      const plan = reply.isAnswered ? parsePlan(reply.text) : undefined
+      if (!plan) {
+        throw new Error(reply.isAnswered ? 'invalid handoff plan' : `handoff request ended with ${reply.reason}`)
+      }
+      await writeNote(place.store, owner.concept, { title: plan.title, body: plan.handoff, lineage: owner.lineage, checked })
       handoff = plan.handoff
-      title = plan.title
-    } else if (current === '') {
-      throw new Error(reply.isAnswered ? 'the handoff reply was not a handoff plan' : `the handoff request ended with ${reply.reason}`)
+      refreshed = true
+    } catch (error) {
+      const latest = await ownedNote(place.store, owner.concept, owner.lineage)
+      if (!latest.body) throw error
+      handoff = latest.body
+      $.ui.toast('okf handoff: could not update the note; using the latest saved note')
     }
-  }
-
-  try {
-    await writeNote(place.store, owner.concept, { title, body: handoff, lineage: owner.lineage, checked })
-  } catch (error) {
-    const latest = await ownedNote(place.store, owner.concept, owner.lineage)
-    if (!latest.body || latest.checked.identity === checked.identity) throw error
-    handoff = latest.body
-    title = undefined
-    $.ui.toast('okf handoff: the note changed during compaction; using the latest saved note')
   }
   const window = (record.window ?? 1) + 1
   await saveOwnerRecord($, options.agentId, {
-    writes: (record.writes ?? 0) + (title === undefined ? 0 : 1),
+    writes: (record.writes ?? 0) + (refreshed ? 1 : 0),
     window,
     isGuided: record.isGuided,
     // A compaction inside a held turn leaves it held: its end still does not come.
     heldTurnId: record.heldTurnId,
   })
 
-  const tail = options.isReset ? [] : keptTail(e.messages)
+  const keepRecent = !options.isReset && !refreshed
+  const tail = keepRecent ? keptTail(e.messages) : []
   const text = handoffMessage({
     handoff,
-    prompt: !options.isReset && tail.length === 0 ? latestPrompt(e.messages) : undefined,
+    prompt: keepRecent && tail.length === 0 ? latestPrompt(e.messages) : undefined,
     window,
   })
   $.ui.toast(`okf handoff: context window #${window} starts from ${noteName(owner.concept)}`)

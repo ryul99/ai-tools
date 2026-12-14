@@ -246,13 +246,13 @@ export default function (pi: ExtensionAPI) {
     const lineage = await establishLineage(ctx)
     const { checked, body: current } = await ownedNote(store, concept, lineage)
     if (options.isReset && current && isFreshForReset(ctx.getContextUsage()?.tokens ?? undefined, noteBaseline)) {
-      return { body: current, usage: undefined }
+      return { body: current, usage: undefined, fallback: false }
     }
 
     try {
       const plan = await refreshNote(ctx, projection, { ...options, current, context: maintenanceContext })
       await save(concept, { ...plan, lineage, checked })
-      return plan
+      return { ...plan, fallback: false }
     } catch (error) {
       if (options.signal?.aborted) throw error
       // The note or its owner may have changed while the model was working.
@@ -260,7 +260,7 @@ export default function (pi: ExtensionAPI) {
       if (!latest.body) throw error
       const reason = latest.checked.identity === checked.identity ? errorText(error) : 'The note changed during compaction.'
       ctx.ui.notify(`${MARKER} Using the latest saved note: ${reason}`, 'warning')
-      return { body: latest.body, usage: undefined }
+      return { body: latest.body, usage: undefined, fallback: true }
     }
   }
 
@@ -343,11 +343,11 @@ export default function (pi: ExtensionAPI) {
     }
     const tools = pi.getActiveTools()
     const guidance = [
-      `Keep this session's handoff note (\`${noteName(currentConcept(ctx))}\`) current in the language of the conversation. Use handoff_write to replace it, handoff_edit to change parts of it, and handoff_read to review it. Compaction uses the note in place of Pi's default summary when possible. The original messages stay in the transcript. ${NOTE_UPKEEP}`,
+      `After compaction, you resume from \`${noteName(currentConcept(ctx))}\`. The original messages stay in the transcript. Keep the note current in the conversation's language. Use handoff_write to replace it, handoff_edit to revise it, and handoff_read to review it. ${NOTE_UPKEEP}`,
       NOTE_CONTENT,
     ]
-    if (tools.includes('context_remaining')) guidance.push('Use context_remaining to plan long steps against the remaining context budget.')
-    if (tools.includes('new_context')) guidance.push('When little context remains or at a natural checkpoint late in the window, bring the note up to date, call new_context, and end with a one-line status. Work resumes automatically from the note.')
+    if (tools.includes('context_remaining')) guidance.push('Check context_remaining before long steps.')
+    if (tools.includes('new_context')) guidance.push('When space runs low, stop at a good point. Update the note, call new_context, and end with a one-line status. Work resumes automatically.')
     event.systemPromptOptions.sections[ID] = `# Context management\n\n${guidance.join('\n\n')}`
   })
 
@@ -360,9 +360,11 @@ export default function (pi: ExtensionAPI) {
         isReset: false, instructions: event.customInstructions, signal: event.signal,
       })
       event.signal.throwIfAborted()
-      const kept = keptHistory(projection, firstKeptEntryId, ctx.model?.contextWindow)
+      const kept = note.fallback ? keptHistory(projection, firstKeptEntryId, ctx.model?.contextWindow) : undefined
       return { compaction: {
-        summary: handoffSummary(note.body, kept.prompt), firstKeptEntryId: kept.firstKeptEntryId,
+        summary: handoffSummary(note.body, kept?.prompt),
+        // Pi forwards this to appendCompaction, where null keeps no history despite the hook's string-only type.
+        firstKeptEntryId: (kept?.firstKeptEntryId ?? null) as string,
         tokensBefore, usage: note.usage, details: { handoff: ID },
       } }
     } catch (error) {

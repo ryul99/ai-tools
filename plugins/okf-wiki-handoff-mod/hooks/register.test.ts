@@ -319,10 +319,56 @@ describe('lineage lifecycle', () => {
       } as never)
 
       const expected = reset ? 'Recent note' : 'Updated note'
+      expect(result.messages?.length).toBe(1)
       expect(result.messages?.[0]?.text).toContain(expected)
+      expect(result.messages?.[0]?.text).not.toContain('request')
       expect([...notes.values()][0]!.body.trim()).toBe(expected)
     })
   }
+
+  test('only the note writer receives the full final tool results', async ($, on) => {
+    fakeHost(on)
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    const log = 'Test passed\n'.repeat(1_000) + 'End of log'
+    const error = 'Last test failed'
+    let prompt = ''
+    on('model.fork', ($, e) => {
+      prompt = e.prompt
+      return { value: { isAnswered: true, text: '{"title":"Tests","handoff":"Fix the failing test."}' } }
+    })
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+    const result = await $.session.compact({
+      trigger: 'automatic',
+      messages: [{
+        role: 'user', text: '', toolUses: [],
+        toolResults: [{ text: log, isError: false }, { text: error, isError: true }],
+      }],
+    } as never)
+
+    expect(prompt.includes(log)).toBe(true)
+    expect(prompt).toContain(error)
+    expect(result.messages?.length).toBe(1)
+    expect(result.messages?.[0]?.text).toContain('Fix the failing test.')
+    expect(result.messages?.[0]?.text).not.toContain(error)
+  })
+
+  test('failed refresh keeps recent messages with the saved note or uses normal compaction without one', async ($, on) => {
+    fakeHost(on)
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    on('session.compact', ($, e) => ({ messages: e.messages }))
+    on('model.fork', () => ({ value: { isAnswered: true, text: 'invalid plan' } }))
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+    const compact = () => $.session.compact({
+      trigger: 'automatic',
+      messages: [{ role: 'user', text: 'Latest request', toolUses: [] }],
+    } as never)
+
+    expect((await compact()).messages?.[0]?.text).toBe('Latest request')
+    await $.tool.call({ tool: WRITE_TOOL, body: 'Saved note' } as never)
+    const result = await compact()
+    expect(result.messages?.[0]?.text).toContain('Saved note')
+    expect(result.messages?.[1]?.text).toBe('Latest request')
+  })
 
   test('compaction uses the latest owned note after a conflicting save', async ($, on) => {
     const { notes } = fakeHost(on)
@@ -341,6 +387,7 @@ describe('lineage lifecycle', () => {
     } as never)
 
     expect(result.messages?.[0]?.text).toContain('Newer work')
+    expect(result.messages?.[1]?.text).toBe('request')
     expect([...notes.values()][0]!.body).toBe('Newer work')
   })
 
@@ -434,6 +481,7 @@ describe('lineage lifecycle', () => {
 
     expect(result.messages?.[0]?.text).toContain('# Child state')
     expect(result.messages?.[0]?.text).toContain('context window #2')
-    expect(result.messages?.some(message => message.text.includes('delegated request'))).toBe(true)
+    expect(result.messages?.length).toBe(1)
+    expect(result.messages?.[0]?.text).not.toContain('delegated request')
   })
 })

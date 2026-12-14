@@ -14,11 +14,13 @@ note.
 - **Codex and Claude Code:** hooks restore the note alongside the host's
   compaction summary.
 - **Pi:** automatic compaction and `/compact` always ask the model to
-  update the note before using it instead of the default summary.
-  Only `new_context` can skip this request when the note is nonempty and
-  context usage has grown by fewer than 10,000 tokens since the last update.
-  Child sessions get separate notes from their first turn, including native children
-  launched by `pi-subagents` when installed.
+  update the note. On success, only the note carries over. If the update
+  fails, Pi keeps recent messages alongside the latest saved note. Without
+  a usable note, Pi runs its default compaction.
+  `new_context` resumes from the note alone. It skips the update if the note
+  is nonempty and context usage has grown by fewer than 10,000 tokens since
+  the last update. Child sessions get separate notes from their first turn,
+  including native children launched by `pi-subagents` when installed.
 
 To resume earlier work, ask:
 
