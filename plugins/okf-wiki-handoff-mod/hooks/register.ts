@@ -814,7 +814,11 @@ function historyResult(
 
 async function startSession($: EngineInterface, observations: NoteObservations): Promise<void> {
   for (const tool of TOOLS) {
-    await $.tool.register({ ...tool, isDeferred: false })
+    await $.tool.register({
+      ...tool,
+      inputSchema: { ...tool.inputSchema, additionalProperties: false },
+      isDeferred: false,
+    })
   }
   runtime.remindTokens = parsePositive(await $.env.get('OKF_HANDOFF_REMIND_TOKENS'), DEFAULT_REMIND_TOKENS)
   const margin = parsePositive(await $.env.get('OKF_HANDOFF_MARGIN_PERCENT'), DEFAULT_MARGIN_PERCENT)

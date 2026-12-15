@@ -2,7 +2,7 @@ import type { ModelCompleteInput, On, SessionMessage } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { describe, expect, test } from 'claude-code/testing'
 
-import { RESET_INSTRUCTIONS } from './handoff'
+import { RESET_INSTRUCTIONS, TOOL } from './handoff'
 
 type ApiMessage = NonNullable<ModelCompleteInput['promptMessages']>[number]
 type StoredNote = { metadata: Record<string, unknown>; body: string; identity: string }
@@ -34,7 +34,11 @@ function fakeHost(on: On, version = '0.4.0') {
   const home = '/home/test'
   const bundle = `${home}/.claude/okf-handoff`
 
-  on('tool.register', ($, e) => ({ value: { tool: e.name } }))
+  const schemas = new Map<string, Record<string, unknown>>()
+  on('tool.register', ($, e) => {
+    schemas.set(e.name, e.inputSchema)
+    return { value: { tool: e.name } }
+  })
   on('session.root', () => ({ value: '/work' }))
   on('session.id', () => ({ value: 'session-1' }))
   on('session.usage', () => ({ value: { context: { tokens: 100, window: 100_000 } } } as never))
@@ -124,7 +128,7 @@ function fakeHost(on: On, version = '0.4.0') {
     return { value: { ...output, exitCode: 1, stdout: '', stderr: `unsupported okf: ${args.join(' ')}` } }
   })
 
-  return { notes, toasts, calls, history }
+  return { notes, toasts, calls, history, schemas }
 }
 
 async function step($: Engine, agentId?: string) {
@@ -146,6 +150,17 @@ const WRITE_TOOL = 'mcp__okf-wiki-handoff-mod__handoff_write'
 const EDIT_TOOL = 'mcp__okf-wiki-handoff-mod__handoff_edit'
 const SEARCH_TOOL = 'mcp__okf-wiki-handoff-mod__handoff_search'
 const NEW_CONTEXT_TOOL = 'mcp__okf-wiki-handoff-mod__new_context'
+
+test('all handoff tools disallow undeclared top-level arguments', async ($, on) => {
+  const { schemas } = fakeHost(on)
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+
+  for (const name of Object.values(TOOL)) {
+    expect(schemas.get(name)?.additionalProperties).toBe(false)
+  }
+})
 
 describe('lineage lifecycle', () => {
   test('an incompatible CLI cannot create or write notes', async ($, on) => {

@@ -17,6 +17,7 @@ import { EDITS_PROPERTY, editNote, ensureNote, lineageIndex, MAX_SEARCH_RESULTS,
 import type { LineageIndex, NoteObservations, Store } from '../shared/core/okf-wiki-handoff/notes.ts'
 import { locateOkf, OKF_MIN_VERSION, OKF_SOURCE } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
 import type { OkfCommand } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
+import { registerTool } from '../shared/pi/tools.ts'
 import { createNodeHost, runCommand } from '../lib/node-host.ts'
 
 import { CONTINUE_PROMPT, DEFAULT_MARGIN_PERCENT, WRITE_TOOL, handoffSummary, keptHistory, refreshNote } from './compaction.ts'
@@ -147,7 +148,7 @@ function noteBody(text: string | undefined): string {
   return text
 }
 
-export default function (pi: ExtensionAPI) {
+export default function (pi: Pick<ExtensionAPI, 'on' | 'registerTool' | 'getActiveTools'>) {
   let okf: OkfCommand | undefined
   let okfError = MISSING_OKF
   const observations: NoteObservations = new Map()
@@ -447,7 +448,7 @@ export default function (pi: ExtensionAPI) {
     }] }
   })
 
-  pi.registerTool({
+  registerTool(pi, {
     name: 'context_remaining', label: 'Context remaining',
     description: 'Report the current context usage and remaining tokens before Pi automatic compaction.',
     parameters: Type.Object({}),
@@ -462,7 +463,7 @@ export default function (pi: ExtensionAPI) {
     },
   })
 
-  pi.registerTool({
+  registerTool(pi, {
     name: 'new_context', label: 'Start fresh context',
     description: 'Continue from the handoff note in a fresh context after the current run settles. Update the note first, then end with a one-line status.',
     parameters: Type.Object({}),
@@ -476,7 +477,7 @@ export default function (pi: ExtensionAPI) {
     },
   })
 
-  pi.registerTool({
+  registerTool(pi, {
     name: 'handoff_read', label: 'Read handoff note',
     description: "Read the current Pi session's note, or another note by the name returned by handoff_search.",
     parameters: Type.Object({ note: Type.Optional(Type.String()) }),
@@ -494,7 +495,7 @@ export default function (pi: ExtensionAPI) {
     },
   })
 
-  pi.registerTool({
+  registerTool(pi, {
     name: WRITE_TOOL, label: 'Write handoff note',
     description: 'Replace the current session note. Use handoff_read first if you have not read or saved it.',
     parameters: Type.Object({ body: Type.String(), title: Type.Optional(Type.String()) }),
@@ -509,7 +510,7 @@ export default function (pi: ExtensionAPI) {
     },
   })
 
-  pi.registerTool({
+  registerTool(pi, {
     name: 'handoff_edit', label: 'Edit handoff note',
     description: 'Replace exact text in the current Pi session note. Each old_text must appear exactly once in the note.',
     parameters: Type.Object({ edits: Type.Unsafe<{ old_text: string; new_text: string }[]>(EDITS_PROPERTY) }),
@@ -525,7 +526,7 @@ export default function (pi: ExtensionAPI) {
     },
   })
 
-  pi.registerTool({
+  registerTool(pi, {
     name: 'handoff_search', label: 'Search handoff notes',
     description: 'Find handoff notes in the current Pi project, or across every Pi project when all_projects is true.',
     parameters: Type.Object({
@@ -563,7 +564,7 @@ export default function (pi: ExtensionAPI) {
       type: 'string',
       description: `A Pi session ID${name === 'history_read' ? '' : ', or "all" for every session in the selected scope'}. Defaults to ${name === 'history_search' ? '"all"' : 'the current session'}.`,
     }
-    pi.registerTool({
+    registerTool(pi, {
       name, label: name.replace('_', ' '), description: descriptions[name],
       parameters: Type.Unsafe<Record<string, unknown>>({ type: 'object', properties, required: spec.required, additionalProperties: false }),
       async execute(_id, params, signal, _update, ctx) {

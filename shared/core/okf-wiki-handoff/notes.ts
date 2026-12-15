@@ -58,7 +58,7 @@ export function handoffPrompt(tool: string, current: string, options: { instruct
 
 export function handoffInput(input: unknown): { body: string; title?: string } | undefined {
   if (!isRecord(input) || typeof input.body !== 'string' || !input.body.trim() ||
-      (input.title !== undefined && typeof input.title !== 'string')) return undefined
+      (input.title != null && typeof input.title !== 'string')) return undefined
 
   const title = input.title?.trim()
   return { body: input.body.trim(), ...(title ? { title } : {}) }

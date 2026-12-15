@@ -6,7 +6,9 @@ alone breaks the link.
 
 - `core/`: host-neutral TypeScript. Only relative imports within `core/`;
   no external packages or host APIs.
-- `pi/`: Pi-specific helpers using `@earendil-works/pi-*`.
+- `pi/`: Pi-specific helpers using `@earendil-works/pi-*`. Register tools with
+  `registerTool(pi, tool)` from `pi/tools.ts` to prefer strict JSON Schema
+  sampling on providers that support it.
 
 Keep dependencies minimal. Network and filesystem access belong in plugins.
 
