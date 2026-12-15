@@ -5,6 +5,7 @@ import type { AssistantMessage, Message, Model, ThinkingLevel } from '@earendil-
 import { MARKER } from '../shared/core/okf-wiki-handoff/common.ts'
 import { HANDOFF_OUTPUT_TOKENS, handoffInput, handoffPrompt } from '../shared/core/okf-wiki-handoff/notes.ts'
 
+export const WRITE_TOOL = 'handoff_write'
 export const DEFAULT_MARGIN_PERCENT = 5
 export const CONTINUE_PROMPT = `${MARKER} The context was reset to your handoff note at your request. Continue the task from the note.`
 
@@ -14,14 +15,6 @@ function successfulAssistant(messages: readonly Message[]): AssistantMessage | u
   return messages.toReversed().find((message): message is AssistantMessage =>
     message.role === 'assistant' && message.stopReason !== 'error' && message.stopReason !== 'aborted',
   )
-}
-
-function maintenanceMessage(current: string, instructions?: string): Message {
-  return {
-    role: 'user',
-    timestamp: Date.now(),
-    content: handoffPrompt('handoff_write', current, instructions),
-  }
 }
 
 function physicalModel(ctx: ExtensionContext, previous: AssistantMessage | undefined): Model<any> | undefined {
@@ -74,7 +67,7 @@ export function handoffSummary(note: string, prompt?: string): string {
 export async function refreshNote(
   ctx: ExtensionContext,
   projection: SessionProjection,
-  options: { current: string; instructions?: string; signal?: AbortSignal; context?: readonly Message[] },
+  options: { current: string; instructions?: string; signal?: AbortSignal; context?: readonly Message[]; isChild?: boolean },
 ) {
   const context = options.context === undefined ? convertToLlm(projection.messages) : [...options.context]
   const previous = successfulAssistant(context)
@@ -82,9 +75,12 @@ export async function refreshNote(
   if (!model) throw new Error('No model is available to write the handoff note.')
 
   const maxTokens = Math.min(HANDOFF_OUTPUT_TOKENS, model.maxTokens, Math.floor(model.contextWindow / 4))
-  const response = await ctx.modelRegistry.complete(model, {
-    messages: [...context, maintenanceMessage(options.current, options.instructions)],
-  }, {
+  context.push({
+    role: 'user',
+    timestamp: Date.now(),
+    content: handoffPrompt(WRITE_TOOL, options.current, options),
+  })
+  const response = await ctx.modelRegistry.complete(model, { messages: context }, {
     maxTokens,
     signal: options.signal,
     reasoning: (previous?.thinkingLevel ?? ctx.thinkingLevel ?? projection.thinkingLevel) as ThinkingLevel,
@@ -97,7 +93,7 @@ export async function refreshNote(
     response.stopReason !== 'toolUse' ||
     response.content.some(block => block.type === 'text') ||
     calls.length !== 1 ||
-    calls[0]?.name !== 'handoff_write' ||
+    calls[0]?.name !== WRITE_TOOL ||
     calls[0].argumentsError !== undefined ||
     !note
   ) {

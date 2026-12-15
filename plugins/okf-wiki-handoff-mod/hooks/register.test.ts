@@ -565,13 +565,16 @@ describe('lineage lifecycle', () => {
     on('session.start', ($, e) => ({ cwd: e.cwd }))
     on('turn.start', ($, e) => ({ turnId: e.turnId }))
     let owner: string | undefined
+    let prompt: ModelCompleteInput['promptMessages']
     on('model.complete', ($, e) => {
       owner = e.from?.agentId
+      prompt = e.promptMessages
       return answered('# Child state\n\nContinue the delegated task.')
     })
 
     await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
     await $.turn.start({ turnId: 'agent-turn', agentId: 'child', text: 'task' } as never)
+    await $.tool.call({ tool: WRITE_TOOL, body: 'Private parent task' } as never)
     await step($, 'child')
     await step($)
 
@@ -582,6 +585,10 @@ describe('lineage lifecycle', () => {
     } as never)
 
     expect(owner).toBe('child')
+    expect(prompt?.at(-1)?.content[0]?.text).toContain('delegated task')
+    expect(JSON.stringify(prompt)).not.toContain('Private parent task')
+    expect((await $.tool.call({ tool: READ_TOOL } as never)).result).toContain('Private parent task')
+    expect((await $.tool.call({ tool: READ_TOOL, agentId: 'child' } as never)).result).toContain('# Child state')
     expect(result.messages?.[0]?.text).toContain('# Child state')
     expect(result.messages?.[0]?.text).toContain('context window #2')
     expect(result.messages?.length).toBe(1)

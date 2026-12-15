@@ -15,8 +15,9 @@ See [installation](../../README.md#installation) and the standard plugin's
   plugin's [access rules](../okf-wiki-handoff/README.md#storage-and-access).
 - Automatic compaction and `/compact` request a note update from the
   model using the agent's last request as a cached prefix. Later messages
-  keep their roles and tool blocks, including parallel results. The note
-  instruction is a separate user message. The mod accepts a single
+  keep their roles and tool blocks, including parallel results even when
+  the transcript interleaves calls and results. The note instruction is
+  a separate user message. The mod accepts a single
   `handoff_write` response and saves the note directly without dispatching
   the tool.
 - On success, only the note carries over. If the update fails, the mod
@@ -30,6 +31,6 @@ See [installation](../../README.md#installation) and the standard plugin's
   context usage has grown by fewer than 10,000 tokens since the last update.
 - If `/goal` or another hook keeps the turn running, automatic compaction
   takes over.
-- Subagent `new_context` is disabled: Claude Code 2.1.345 cannot target
-  compaction at a subagent conversation. Automatic subagent compaction
-  still uses that subagent's note.
+- Subagent `new_context` is disabled: Claude Code cannot target a proactive
+  reset at a subagent conversation. Automatic compaction uses that
+  subagent's note and asks the model to preserve the task and its limits.

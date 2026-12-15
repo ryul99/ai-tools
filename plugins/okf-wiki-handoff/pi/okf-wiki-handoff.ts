@@ -19,7 +19,7 @@ import { locateOkf, OKF_MIN_VERSION, OKF_SOURCE } from '../shared/core/okf-wiki-
 import type { OkfCommand } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
 import { createNodeHost, runCommand } from '../lib/node-host.ts'
 
-import { CONTINUE_PROMPT, DEFAULT_MARGIN_PERCENT, handoffSummary, keptHistory, refreshNote } from './compaction.ts'
+import { CONTINUE_PROMPT, DEFAULT_MARGIN_PERCENT, WRITE_TOOL, handoffSummary, keptHistory, refreshNote } from './compaction.ts'
 
 const ID = 'okf-wiki-handoff'
 const MISSING_OKF = `Install okf ${OKF_MIN_VERSION} or newer with \`uv tool install ${OKF_SOURCE}\`, then reload Pi to enable handoff notes.`
@@ -124,7 +124,9 @@ async function parentSession(ctx: ExtensionContext): Promise<{ id: string; cwd?:
   }
   const fallback = process.env.PI_SUBAGENT_PARENT_SESSION?.trim()
 
-  return fallback ? { id: fallback } : undefined
+  if (fallback) return { id: fallback }
+  if (parentPath !== undefined) throw new Error('Cannot identify the parent Pi session.')
+  return undefined
 }
 
 function toolText(text: string) {
@@ -155,7 +157,7 @@ export default function (pi: ExtensionAPI) {
     root: join(getAgentDir(), BUNDLE_NAME),
     generatedBy: `process:${ID}`,
   }
-  let resetRequested = false
+  let reset: 'requested' | 'compacted' | undefined
   let currentLineage: HandoffLineage | undefined
   let maintenanceContext: Message[] | undefined
   let childExtensionRegistration: ChildExtensionRegistration | undefined
@@ -173,11 +175,11 @@ export default function (pi: ExtensionAPI) {
   }
 
   function enabled(ctx: ExtensionContext) {
-    return !!okf && !!ctx.sessionManager.getSessionFile() && pi.getActiveTools().includes('handoff_write')
+    return !!okf && !!ctx.sessionManager.getSessionFile() && pi.getActiveTools().includes(WRITE_TOOL)
   }
 
   function startWindow() {
-    resetRequested = false
+    maintenanceContext = undefined
     noteBaseline = undefined
     remindedAt = undefined
     urgentSent = false
@@ -250,7 +252,9 @@ export default function (pi: ExtensionAPI) {
     }
 
     try {
-      const plan = await refreshNote(ctx, projection, { ...options, current, context: maintenanceContext })
+      const plan = await refreshNote(ctx, projection, {
+        ...options, current, context: maintenanceContext, isChild: lineage.parent_session_id !== undefined,
+      })
       await save(concept, { ...plan, lineage, checked })
       return { ...plan, fallback: false }
     } catch (error) {
@@ -276,6 +280,8 @@ export default function (pi: ExtensionAPI) {
   pi.on('session_start', async (_event, ctx) => {
     observations.clear()
     currentLineage = undefined
+    reset = undefined
+    startWindow()
     okf = undefined
     okfError = MISSING_OKF
     try {
@@ -283,7 +289,7 @@ export default function (pi: ExtensionAPI) {
     } catch (error) {
       okfError = errorText(error)
     }
-    if (!okf && ctx.hasUI && pi.getActiveTools().includes('handoff_write')) {
+    if (!okf && ctx.hasUI && pi.getActiveTools().includes(WRITE_TOOL)) {
       ctx.ui.notify(`${MARKER} ${okfError}`, 'warning')
     }
     childExtensionRegistration?.dispose()
@@ -316,22 +322,28 @@ export default function (pi: ExtensionAPI) {
   pi.on('session_tree', () => {
     observations.clear()
     currentLineage = undefined
-    maintenanceContext = undefined
+    reset = undefined
     startWindow()
   })
-  pi.on('session_compact', () => {
-    maintenanceContext = undefined
+  pi.on('session_compact', event => {
+    // Threshold compaction can run after the status line, before agent_before_settle.
+    reset = reset && event.reason !== 'manual' ? 'compacted' : undefined
     startWindow()
   })
-  pi.on('context_with_system', (event) => {
-    maintenanceContext = convertToLlm(event.messages)
+  pi.on('context_with_system', (event, ctx) => {
+    maintenanceContext = enabled(ctx) ? convertToLlm(event.messages) : undefined
   })
-  pi.on('message_end', (event) => {
-    if (maintenanceContext !== undefined) {
-      maintenanceContext.push(...convertToLlm([event.message]))
+  pi.on('message_end', (event, ctx) => {
+    // Between tool turns Pi already continues in the compacted window.
+    if (reset === 'compacted' && event.message.role === 'assistant') reset = undefined
+    if (maintenanceContext === undefined) return
+    if (!enabled(ctx)) {
+      maintenanceContext = undefined
+      return
     }
+    maintenanceContext.push(...convertToLlm([event.message]))
   })
-  pi.on('agent_settled', () => { resetRequested = false })
+  pi.on('agent_settled', () => { reset = undefined })
 
   pi.on('before_agent_start', async (event, ctx) => {
     if (!enabled(ctx)) return
@@ -343,10 +355,16 @@ export default function (pi: ExtensionAPI) {
     }
     const tools = pi.getActiveTools()
     const guidance = [
-      `After compaction, you resume from \`${noteName(currentConcept(ctx))}\`. The original messages stay in the transcript. Keep the note current in the conversation's language. Use handoff_write to replace it, handoff_edit to revise it, and handoff_read to review it. ${NOTE_UPKEEP}`,
+      `After compaction, you resume from \`${noteName(currentConcept(ctx))}\`. The original messages stay in the transcript.`,
     ]
+    if (currentLineage?.parent_session_id) guidance.push('Continue the delegated task after compaction. Send the final result to your parent agent.')
+    guidance.push(`Keep the note current in the conversation's language with handoff_write. ${NOTE_UPKEEP}`)
+    if (tools.includes('handoff_edit')) guidance.push('Use handoff_edit to revise the note.')
+    if (tools.includes('handoff_read')) guidance.push('Use handoff_read to review the note.')
     if (tools.includes('context_remaining')) guidance.push('Check context_remaining before long steps.')
-    if (tools.includes('new_context')) guidance.push('When space runs low, stop at a good point. Update the note, call new_context, and end with a one-line status. Work resumes automatically.')
+    if (tools.includes('new_context')) {
+      guidance.push('When space runs low, stop at a good point. Update the note, call new_context, and end with a one-line status. Work resumes automatically.')
+    }
     event.systemPromptOptions.sections[ID] = `# Context management\n\n${guidance.join('\n\n')}`
   })
 
@@ -372,9 +390,15 @@ export default function (pi: ExtensionAPI) {
   })
 
   pi.on('agent_before_settle', async (event, ctx) => {
-    if (!resetRequested) return
-    resetRequested = false
-    if (event.outcome !== 'completed' || !enabled(ctx)) return
+    if (!reset) return
+    const compacted = reset === 'compacted'
+    reset = undefined
+    if (event.outcome !== 'completed' || ctx.signal?.aborted || !enabled(ctx)) return
+    const resume = {
+      type: 'custom_message' as const, customType: ID, display: false,
+      content: compacted ? `${MARKER} The context has already been compacted. Continue the task without another reset.` : CONTINUE_PROMPT,
+    }
+    if (compacted) return { entries: [...event.entries, resume], continue: true }
     try {
       const signal = ctx.signal
       const note = await noteForCompaction(ctx, ctx.sessionManager.buildSessionProjection(), {
@@ -385,16 +409,21 @@ export default function (pi: ExtensionAPI) {
       return { entries: [...event.entries, {
         type: 'compaction', firstKeptEntryId: null, summary: handoffSummary(note.body), usage: note.usage,
         details: { handoff: ID },
-      }, {
-        type: 'custom_message', customType: ID, display: false, content: CONTINUE_PROMPT,
-      }], continue: true }
+      }, resume], continue: true }
     } catch (error) {
       ctx.ui.notify(`${MARKER} Could not start a fresh context: ${errorText(error)}`, 'warning')
+      if (currentLineage?.parent_session_id && !ctx.signal?.aborted) {
+        // A child's one-line status must not become the result of the delegated task.
+        return { entries: [...event.entries, {
+          ...resume,
+          content: `${MARKER} The reset failed. Continue in this context and return the final result to your parent agent. Do not retry the reset.`,
+        }], continue: true }
+      }
     }
   })
 
   pi.on('turn_end', (event, ctx) => {
-    if (event.outcome !== 'completed' || !enabled(ctx) || resetRequested) return
+    if (event.outcome !== 'completed' || !enabled(ctx) || reset) return
     const tokens = ctx.getContextUsage()?.tokens
     if (tokens == null) return
     noteBaseline = Math.min(noteBaseline ?? tokens, tokens)
@@ -442,7 +471,7 @@ export default function (pi: ExtensionAPI) {
       currentConcept(ctx)
       if (!enabled(ctx)) throw new Error('Enable handoff_write to start a fresh context.')
       await establishLineage(ctx)
-      resetRequested = true
+      reset = 'requested'
       return toolText('A fresh context is scheduled. Once the note is current, end this run with a one-line status.')
     },
   })
@@ -466,7 +495,7 @@ export default function (pi: ExtensionAPI) {
   })
 
   pi.registerTool({
-    name: 'handoff_write', label: 'Write handoff note',
+    name: WRITE_TOOL, label: 'Write handoff note',
     description: 'Replace the current session note. Use handoff_read first if you have not read or saved it.',
     parameters: Type.Object({ body: Type.String(), title: Type.Optional(Type.String()) }),
     async execute(_id, params, _signal, _update, ctx) {

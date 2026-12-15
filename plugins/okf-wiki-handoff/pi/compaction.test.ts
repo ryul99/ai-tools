@@ -102,6 +102,19 @@ test('refreshNote preserves the projected prefix and requests exactly one handof
   assert.deepEqual(result, { title: 'Current task', body: '# State\n\nContinue here.', usage })
 })
 
+test('child compaction asks the model to preserve the delegated task', async () => {
+  const capture: { context?: { messages: Message[] } } = {}
+  const result = await refreshNote(contextWith({
+    ...previous, stopReason: 'toolUse',
+    content: [{ type: 'toolCall', name: 'handoff_write', id: 'note', arguments: { body: 'Child task' } }],
+  }, capture), projection, { current: '', context: prefix, isChild: true })
+
+  assert.equal(result.body, 'Child task')
+  assert.ok(capture.context)
+  assert.deepEqual(capture.context.messages.slice(0, -1), prefix)
+  assert.match(String(capture.context.messages.at(-1)?.content), /delegated task/)
+})
+
 test('refreshNote rejects text or additional content beside the tool call', async () => {
   const response: AssistantMessage = {
     ...previous,

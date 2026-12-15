@@ -12,14 +12,15 @@ The agent decides what to record in the note so it can pick up where it left off
 
 - **Codex and Claude Code:** hooks restore the note alongside the host's
   compaction summary.
-- **Pi:** automatic compaction and `/compact` always ask the model to
-  update the note. On success, only the note carries over. If the update
+- **Pi:** without an active `handoff_write` tool, Pi uses its default
+  compaction. Otherwise, automatic compaction and `/compact` ask the model
+  to update the note. On success, only the note carries over. If the update
   fails, Pi keeps recent messages alongside the latest saved note. Without
   a usable note, Pi runs its default compaction.
   `new_context` resumes from the note alone. It skips the update if the note
   is nonempty and context usage has grown by fewer than 10,000 tokens since
-  the last update. Child sessions get separate notes from their first turn,
-  including native children launched by `pi-subagents` when installed.
+  the last update. If automatic compaction runs first, Pi uses that window
+  and resumes only if it has not already continued.
 
 To resume earlier work, ask:
 
@@ -28,6 +29,17 @@ Continue the task from this project's previous handoff notes.
 ```
 
 Keep durable conclusions in your wiki; handoff notes describe work in progress.
+
+## Pi subagents
+
+Persisted local children launched by `pi-subagents` get separate notes
+from their first turn. In-memory sessions do not create notes.
+
+Bundled roles such as `worker` and `delegate` use Pi's default compaction
+because their tool lists omit `handoff_write`. Add `handoff_write` to the
+agent's existing `tools` list to enable handoff compaction, and `new_context`
+for proactive resets. Include `handoff_read`, `handoff_edit` and
+`context_remaining` for the full note workflow.
 
 ## Storage and access
 

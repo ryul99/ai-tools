@@ -47,6 +47,23 @@ describe('request boundary', () => {
     expect(requestTail(pair, [assistant, { ...user, content: [{ type: 'text', text: 'early' }, result] }])).toBe(undefined)
   })
 
+  test('parallel calls can be interleaved in storage but grouped in the API transcript', () => {
+    const second = { ...use, id: 'other' }
+    const otherResult = { ...result, tool_use_id: second.id }
+    const rows = [
+      ...pair,
+      { ...callRow, toolUses: [{ ...callRow.toolUses[0]!, tool_use_id: second.id }] },
+      { ...resultRow, toolResults: [{ ...resultRow.toolResults[0]!, tool_use_id: second.id }] },
+    ]
+    const calls = { ...assistant, content: [use, second] }
+    const results = { ...user, content: [result, otherResult] }
+    const prefix = { ...user, content: [{ type: 'text', text: 'Earlier request' }] }
+    expect(requestTail(rows, [prefix, calls, results])).toEqual([calls, results])
+    expect(requestTail(rows, [prefix, calls, user])).toBe(undefined)
+    expect(requestTail(rows.slice(0, -1), [prefix, calls, results])).toBe(undefined)
+    expect(requestTail([...pair, ...pair], [prefix, assistant, user])).toBe(undefined)
+  })
+
   test('a completed client call does not resolve a pending server call', () => {
     for (const type of ['server_tool_use', 'mcp_tool_use']) {
       const pending = { ...assistant, content: [{ type, id: 'server' }, use] }

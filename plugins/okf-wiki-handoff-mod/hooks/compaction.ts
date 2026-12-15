@@ -32,12 +32,21 @@ export function requestTail(rows: readonly SessionMessage[], messages: readonly 
   if (hasPendingServerCall(messages)) return undefined
   if (rows.length === 0) return []
 
-  const roles = rows.filter((row, index) => row.role !== rows[index - 1]?.role)
-  const tail = messages.slice(-roles.length)
-  if (roles.some((row, index) => row.role !== tail[index]?.role)) return undefined
+  const callIds = rows.flatMap(row => row.toolUses.map(call => call.tool_use_id))
+  const resultIds = rows.flatMap(row => (row.toolResults ?? []).map(result => result.tool_use_id))
+  const calls = new Set(callIds)
+  const results = new Set(resultIds)
+  if (calls.size !== callIds.length || results.size !== resultIds.length) return undefined
 
-  const calls = new Set(rows.flatMap(row => row.toolUses.map(call => call.tool_use_id)))
-  const results = new Set(rows.flatMap(row => (row.toolResults ?? []).map(result => result.tool_use_id)))
+  // Claude Code may store parallel calls as alternating call/result rows but send a single API pair.
+  const roles = rows.filter((row, index) => row.role !== rows[index - 1]?.role).map(row => row.role)
+  const parallel = roles.length > 2 && calls.size > 1 &&
+    rows.every(row => row.role === 'assistant' ? row.toolUses.length > 0 : !!row.toolResults?.length) &&
+    messages.at(-2)?.content.filter(block => block.type === 'tool_use').length === calls.size
+  const expected = parallel ? ['assistant', 'user'] : roles
+  const tail = messages.slice(-expected.length)
+  if (expected.some((role, index) => role !== tail[index]?.role)) return undefined
+
   const open = new Set<string>()
   for (const message of tail) {
     for (const block of message.content) {
@@ -72,10 +81,10 @@ function user(text: string): Message {
   return { role: 'user', content: [{ type: 'text', text: `${MARKER} ${text}` }] }
 }
 
-function maintenanceMessages(tail: readonly Message[], current: string, instructions?: string): Message[] {
+function maintenanceMessages(tail: readonly Message[], current: string, options: { instructions?: string; isChild: boolean }): Message[] {
   // Claude Code requires a user message at both ends, even when continuing a cached request.
   const lead = tail[0]?.role === 'assistant' ? [user('The latest work follows.')] : []
-  return [...lead, ...tail, user(handoffPrompt(WRITE, current, instructions))]
+  return [...lead, ...tail, user(handoffPrompt(WRITE, current, options))]
 }
 
 export function parseHandoff(reply: ModelCompleteResult) {
@@ -97,7 +106,7 @@ export async function refreshNote(
   // A fork can dispatch plugin tool handlers. A completion only returns the requested call as data.
   const reply = await $.model.complete({
     from: { agentId },
-    prompt: maintenanceMessages(tail, current, instructions),
+    prompt: maintenanceMessages(tail, current, { instructions, isChild: agentId !== undefined }),
     maxTokens: HANDOFF_OUTPUT_TOKENS,
   })
   const note = parseHandoff(reply)
