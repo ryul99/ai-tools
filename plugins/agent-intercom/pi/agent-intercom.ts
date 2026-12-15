@@ -120,11 +120,10 @@ function renderUnreadLines(messages: MessageRecord[]): string[] {
 }
 
 function renderUnread(messages: MessageRecord[]): string {
-  const lines = [
+  return [
     `[agent-intercom] Unread messages: ${messages.length}. Read full messages with inbox(ids), then mark_read after handling them.`,
     ...renderUnreadLines(messages),
-  ]
-  return lines.join('\n')
+  ].join('\n')
 }
 
 function renderWake(messages: MessageRecord[]): string {
@@ -152,20 +151,26 @@ export default function agentIntercom(pi: ExtensionAPI): void {
   let watchedSession: SessionRecord | undefined
   let lastWakeError: string | undefined
   let notify: ((message: string, type?: 'info' | 'warning' | 'error') => void) | undefined
-  const seenIds = new Set<string>()
+  // The watcher can see pre-existing mail before the agent has been notified.
+  let seenIds = new Set<string>()
+  const notifiedIds = new Set<string>()
+  const resetNotifications = () => notifiedIds.clear()
+
+  const pendingMail = (unread: MessageRecord[], source: 'watcher' | 'prompt') => {
+    const pending = unread.filter(m => !notifiedIds.has(m.id) && (source === 'prompt' || !seenIds.has(m.id)))
+    seenIds = new Set(unread.map(m => m.id))
+    for (const id of notifiedIds) {
+      if (!seenIds.has(id)) notifiedIds.delete(id)
+    }
+    return pending
+  }
 
   const wakeIfFresh = () => {
     try {
       const home = intercomHome()
       const session = findOwnSession(home)
       if (!session) return
-      const unread = readUnread(home, session.id)
-      const currentIds = new Set(unread.map(m => m.id))
-      for (const id of [...seenIds]) {
-        if (!currentIds.has(id)) seenIds.delete(id)
-      }
-      const fresh = unread.filter(m => !seenIds.has(m.id))
-      for (const m of unread) seenIds.add(m.id)
+      const fresh = pendingMail(readUnread(home, session.id), 'watcher')
       if (fresh.length === 0) return
       pi.sendMessage(
         { customType: ID, content: renderWake(fresh), display: true },
@@ -173,6 +178,7 @@ export default function agentIntercom(pi: ExtensionAPI): void {
         // turn's tool calls. Either way it wakes a session doing nothing.
         { deliverAs: 'steer', triggerTurn: true },
       )
+      for (const m of fresh) notifiedIds.add(m.id)
     } catch {
       // A failed wake must never take the session down; the message stays
       // unread and the next prompt injection will surface it.
@@ -188,9 +194,8 @@ export default function agentIntercom(pi: ExtensionAPI): void {
     const home = intercomHome()
     const inboxDir = join(home, 'inbox', session.id)
     try {
-      // Pre-existing unread mail was already surfaced by before_agent_start;
-      // only messages that arrive after this point are wake-worthy.
-      for (const m of readUnread(home, session.id)) seenIds.add(m.id)
+      // Leave pre-existing mail for the next prompt instead of waking an idle session.
+      seenIds = new Set(readUnread(home, session.id).map(m => m.id))
       watcher = watch(inboxDir, { persistent: false }, (eventType, filename) => {
         if (filename && !String(filename).endsWith('.json')) return
         if (eventType !== 'rename') return
@@ -262,7 +267,11 @@ export default function agentIntercom(pi: ExtensionAPI): void {
     },
   })
 
+  pi.on('session_tree', resetNotifications)
+  pi.on('session_compact', resetNotifications)
   pi.on('session_start', (_event, ctx) => {
+    resetNotifications()
+    seenIds.clear()
     notify = (message, type) => ctx.ui.notify(message, type)
     // The MCP server registers this session asynchronously, so retry for a
     // while instead of watching nothing.
@@ -283,15 +292,16 @@ export default function agentIntercom(pi: ExtensionAPI): void {
   })
 
   pi.on('before_agent_start', event => {
+    // A watcher wake already carries the notification that started this run.
+    if (event.messageType === 'custom' && event.message.customType === ID) return
     try {
       const home = intercomHome()
       const session = findOwnSession(home)
-      const unread = session ? readUnread(home, session.id) : []
-      if (unread.length === 0) {
-        delete event.systemPromptOptions.sections[ID]
-        return
-      }
-      event.systemPromptOptions.sections[ID] = renderUnread(unread)
+      if (!session) return
+      const pending = pendingMail(readUnread(home, session.id), 'prompt')
+      if (pending.length === 0) return
+      for (const m of pending) notifiedIds.add(m.id)
+      return { message: { customType: ID, content: renderUnread(pending), display: false } }
     } catch {
       // The extension must never block a prompt; silently skip on error.
     }

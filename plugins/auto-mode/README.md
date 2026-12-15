@@ -24,6 +24,18 @@ This is a best-effort guardrail, not a sandbox.
 - `/auto-mode status`: show the model, blocks, and review counts.
 - `/auto-mode blocked`: approve a recently blocked action once.
 
+## Reviewer context and caching
+
+The reviewer sees user messages and tool calls, not tool results or agent
+explanations. Pending and past calls share the same format through the tool
+arguments so consecutive reviews can reuse that prefix. When history exceeds
+48,000 characters, Auto Mode drops older entries in batches, keeping the first
+user message and the latest entry. A batch stops before a user instruction
+that still fits.
+
+`/auto-mode status` reports reviewer tokens, not request counts. New arguments
+and instructions count as input even when the earlier prefix was cached.
+
 ## Configuration
 
 Create `~/.pi/agent/auto-mode.json`; changes reload automatically.

@@ -12,6 +12,7 @@ interface EntryLike {
 
 const FIELD_LIMIT = 4_000
 const TRANSCRIPT_LIMIT = 48_000
+const TRIM_BATCH = 8_000
 const FIRST_MESSAGE_LIMIT = 6_000
 
 function clip(text: string, limit: number): string {
@@ -40,6 +41,10 @@ export function renderAction(toolName: string, input: unknown): string {
   return `${toolName} ${JSON.stringify(clipValues(input), null, 1)}`
 }
 
+function actionRecord(tool: string, input: unknown) {
+  return { role: 'agent', tool, arguments: clipValues(input) }
+}
+
 /**
  * The classifier's view of the session: the user's messages and the agent's actions, without the
  * agent's prose, its reasoning, or any tool output, so that neither the agent nor content it read
@@ -47,41 +52,49 @@ export function renderAction(toolName: string, input: unknown): string {
  */
 export function projectTranscript(entries: EntryLike[], pendingCallId?: string): string {
   const items: string[] = []
-  let firstUser = -1
+  const users = new Set<number>()
   for (const entry of entries) {
     const message = entry.type === 'message' ? entry.message : undefined
     if (message?.role === 'user') {
       const text = messageText(message.content).trim()
       if (text !== '') {
-        if (firstUser < 0) {
-          firstUser = items.length
-        }
-        items.push(`[user]\n${items.length === firstUser ? clip(text, FIRST_MESSAGE_LIMIT) : clip(text, FIELD_LIMIT)}`)
+        const limit = users.size === 0 ? FIRST_MESSAGE_LIMIT : FIELD_LIMIT
+        users.add(items.length)
+        items.push(JSON.stringify({ role: 'user', text: clip(text, limit) }))
       }
     } else if (message?.role === 'assistant' && Array.isArray(message.content)) {
       for (const block of message.content) {
         if (block?.type === 'toolCall' && block.id !== pendingCallId && !READ_ONLY_TOOLS.has(block.name)) {
-          items.push(`[agent action]\n${renderAction(block.name, block.arguments)}`)
+          items.push(JSON.stringify(actionRecord(block.name, block.arguments)))
         }
       }
     }
   }
 
-  let total = items.reduce((sum, item) => sum + item.length + 2, 0)
+  return windowTranscript(items, users)
+}
+
+function windowTranscript(items: string[], users: Set<number>): string {
+  let total = items.reduce((sum, item) => sum + item.length + 1, 0)
+  if (total <= TRANSCRIPT_LIMIT) return items.join('\n')
+
+  // Evict whole batches so the next few reviews share a prefix. Never evict a
+  // user instruction just to make room for future actions.
+  const firstUser = users.values().next().value
+  const marker = (omitted: number) => JSON.stringify({ omitted })
+  total += marker(items.length).length + 1
   let start = 0
-  const kept = new Set(items.keys())
   while (total > TRANSCRIPT_LIMIT && start < items.length - 1) {
-    if (start !== firstUser) {
-      kept.delete(start)
-      total -= items[start].length + 2
-    }
-    start++
+    const target = total - TRIM_BATCH
+    do {
+      if (start !== firstUser) total -= items[start].length + 1
+      start++
+    } while (total > target && start < items.length - 1 && !users.has(start))
   }
-  const lines = items.filter((_, index) => kept.has(index))
-  if (kept.size < items.length) {
-    lines.splice(firstUser >= 0 && kept.has(firstUser) ? 1 : 0, 0, `[${items.length - kept.size} earlier items omitted]`)
-  }
-  return lines.join('\n\n')
+  const pinned = firstUser !== undefined && firstUser < start ? [items[firstUser]] : []
+  const omitted = start - pinned.length
+  if (!omitted) return items.join('\n')
+  return [...pinned, marker(omitted), ...items.slice(start)].join('\n')
 }
 
 const DESCRIPTION_LIMIT = 1_500
@@ -93,22 +106,16 @@ export interface ToolDescription {
   trusted: boolean
 }
 
-function escapeAttribute(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
-}
-
 export function reviewRequest(transcript: string, toolName: string, input: unknown, tool?: ToolDescription): string {
-  // A description that closes its element could pose as the pending action or the transcript.
-  const description = tool === undefined || tool.text.trim() === '' ? '' : `
-
-<tool_description tool="${escapeAttribute(toolName)}" source="${escapeAttribute(tool.source)}" trust="${tool.trusted ? 'extension' : 'untrusted'}">
-${clip(tool.text.trim(), DESCRIPTION_LIMIT).replace(/<(\/?)(tool_description|pending_action|transcript)/gi, '[$1$2')}
-</tool_description>`
-  return `<transcript>
-${transcript === '' ? '(no earlier messages)' : transcript}
-</transcript>${description}
-
-<pending_action>
-${renderAction(toolName, input)}
-</pending_action>`
+  // Keep the pending-only fields last: the next review can reuse even large arguments.
+  const pending = JSON.stringify({
+    ...actionRecord(toolName, input),
+    pending: true,
+    description: tool?.text.trim() ? {
+      source: tool.source,
+      trust: tool.trusted ? 'extension' : 'untrusted',
+      text: clip(tool.text.trim(), DESCRIPTION_LIMIT),
+    } : undefined,
+  })
+  return transcript ? `${transcript}\n${pending}` : pending
 }

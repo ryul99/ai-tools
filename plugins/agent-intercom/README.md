@@ -21,9 +21,11 @@ prompt, never message bodies. The agent reads full messages with `inbox(ids)`
 and calls `mark_read` after handling them. The plugin never marks messages
 read.
 
-Pi also watches for new messages: idle sessions start a turn, and busy
-sessions receive a steering message after their current tool calls. Messages
-already present when the watcher starts appear with the next prompt instead.
+Pi appends a hidden message for unread IDs it hasn't announced yet. The
+watcher announces new arrivals by starting a turn in idle sessions or
+sending a steering message in busy sessions. Mail present at watcher
+startup waits for the next prompt. After a session starts, a branch switch,
+or compaction, Pi announces any remaining unread IDs again.
 
 Use `/intercom` or `/intercom status` in Pi to check registration, the watcher,
 unread counts, and setup errors. If the watcher fails, prompt-time
