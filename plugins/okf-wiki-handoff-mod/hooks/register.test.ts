@@ -1,16 +1,36 @@
+import type { ModelCompleteInput, On, SessionMessage } from 'claude-code'
+import type { Engine } from 'claude-code/testing'
 import { describe, expect, test } from 'claude-code/testing'
 
 import { RESET_INSTRUCTIONS } from './handoff'
 
+type ApiMessage = NonNullable<ModelCompleteInput['promptMessages']>[number]
 type StoredNote = { metadata: Record<string, unknown>; body: string; identity: string }
 
 type ProcessInput = { argv: string[]; init?: { stdin?: string }; stdin?: string; options?: { stdin?: string } }
 
-function fakeHost(on: Parameters<Parameters<typeof test>[1]>[1], version = '0.4.0') {
+function fakeHost(on: On, version = '0.4.0') {
   const notes = new Map<string, StoredNote>()
   const store = new Map<string, unknown>()
   const toasts: string[] = []
   const calls: string[][] = []
+  const history = {
+    after: [] as SessionMessage[],
+    api: [{ role: 'user', content: [{ type: 'text', text: 'request' }] }] as ApiMessage[],
+    paused: false,
+  }
+  on('session.messages', ($, e) => {
+    if (e.as === 'api') return { value: history.api }
+    const uuid = e.agentId ?? 'main'
+    if (e.after) return { value: e.after === uuid ? history.after : { deny: 'wrong owner' } }
+    return { value: [{ role: 'user', uuid, text: 'request', toolUses: [] }] }
+  })
+  on('turn.step', async function* ($, e) {
+    return {
+      turnId: e.turnId, index: e.index, answer: '', toolUses: [], usage: null,
+      stopReason: history.paused ? 'pause_turn' : 'end_turn',
+    }
+  })
   const home = '/home/test'
   const bundle = `${home}/.claude/okf-handoff`
 
@@ -19,7 +39,7 @@ function fakeHost(on: Parameters<Parameters<typeof test>[1]>[1], version = '0.4.
   on('session.id', () => ({ value: 'session-1' }))
   on('session.usage', () => ({ value: { context: { tokens: 100, window: 100_000 } } } as never))
   on('env.get', ($, e) => ({ value: e.name === 'HOME' ? home : e.name === 'PATH' ? '/usr/bin' : undefined }))
-  on('env.set', () => ({ value: undefined }))
+  on('env.set', () => ({ value: {} }))
   on('store.get', ($, e) => ({ value: store.get(e.key) }))
   on('store.set', ($, e) => {
     store.set(e.key, e.value)
@@ -38,24 +58,25 @@ function fakeHost(on: Parameters<Parameters<typeof test>[1]>[1], version = '0.4.
     }
     return { value: [...notes.keys()].some(id => `${bundle}/${id}`.startsWith(`${e.path}/`)) }
   })
+  const output = { isStdoutTruncated: false, isStderrTruncated: false }
   on('process.run', ($, raw) => {
     const e = raw as unknown as ProcessInput
     const argv = e.argv
     if (argv[0] === 'where') {
-      return { value: { exitCode: 0, stdout: '/usr/bin/okf\n', stderr: '' } }
+      return { value: { ...output, exitCode: 0, stdout: '/usr/bin/okf\n', stderr: '' } }
     }
     if (argv[0] !== '/usr/bin/okf') {
-      return { value: { exitCode: 1, stdout: '', stderr: 'unsupported process' } }
+      return { value: { ...output, exitCode: 1, stdout: '', stderr: 'unsupported process' } }
     }
     if (argv[1] === '--version') {
-      return { value: { exitCode: 0, stdout: `okf ${version}\n`, stderr: '' } }
+      return { value: { ...output, exitCode: 0, stdout: `okf ${version}\n`, stderr: '' } }
     }
     const rawArgs = argv.slice(3)
     const args = rawArgs[0] === '--root' ? rawArgs.slice(2) : rawArgs
     const stdin = e.init?.stdin ?? e.stdin ?? e.options?.stdin ?? ''
     const input = args.includes('--input') ? JSON.parse(stdin) : {}
-    const success = (value: unknown) => ({ value: { exitCode: 0, stdout: JSON.stringify(value), stderr: '' } })
-    const error = { value: { exitCode: 3, stdout: '', stderr: 'missing note or stale identity' } }
+    const success = (value: unknown) => ({ value: { ...output, exitCode: 0, stdout: JSON.stringify(value), stderr: '' } })
+    const error = { value: { ...output, exitCode: 3, stdout: '', stderr: 'missing note or stale identity' } }
     const page = (items: unknown[]) => success({ items, has_more: false, next_offset: null })
     const command = args[0]
     const id = String(args[1])
@@ -92,7 +113,7 @@ function fakeHost(on: Parameters<Parameters<typeof test>[1]>[1], version = '0.4.
     if (command === 'update') {
       const identity = input.if_match ?? args[args.indexOf('--if-match') + 1]
       if (identity !== note.identity) {
-        return { value: { exitCode: 3, stdout: '', stderr: JSON.stringify({ error: { code: 'IDENTITY_MISMATCH', id } }) } }
+        return { value: { ...output, exitCode: 3, stdout: '', stderr: JSON.stringify({ error: { code: 'IDENTITY_MISMATCH', id } }) } }
       }
       if (input.set?.title) note.metadata.title = input.set.title
       note.body = input.body ?? stdin
@@ -100,10 +121,24 @@ function fakeHost(on: Parameters<Parameters<typeof test>[1]>[1], version = '0.4.
 
       return success({ id, identity: note.identity, changed: true })
     }
-    return { value: { exitCode: 1, stdout: '', stderr: `unsupported okf: ${args.join(' ')}` } }
+    return { value: { ...output, exitCode: 1, stdout: '', stderr: `unsupported okf: ${args.join(' ')}` } }
   })
 
-  return { notes, toasts, calls }
+  return { notes, toasts, calls, history }
+}
+
+async function step($: Engine, agentId?: string) {
+  const stream = $.turn.step({ turnId: 'turn', index: 0, messageCount: 1, model: 'model', agentId })
+  await stream.next()
+}
+
+const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+
+function answered(body: string) {
+  return { value: {
+    isAnswered: true as const, text: '', usage,
+    content: [{ type: 'tool_use', id: 'note', name: WRITE_TOOL, input: { body } }],
+  } }
 }
 
 const READ_TOOL = 'mcp__okf-wiki-handoff-mod__handoff_read'
@@ -299,15 +334,14 @@ describe('lineage lifecycle', () => {
     expect([...notes.values()][0]!.body.trim()).toBe('Parent')
   })
 
-  for (const trigger of ['automatic', 'manual', 'new_context']) {
+  for (const trigger of ['auto', 'manual', 'new_context']) {
     test(`${trigger} ${trigger === 'new_context' ? 'reuses' : 'refreshes'} a recently written note`, async ($, on) => {
       const { notes } = fakeHost(on)
       on('session.start', ($, e) => ({ cwd: e.cwd }))
       on('session.compact', ($, e) => ({ messages: e.messages }))
-      on('model.fork', () => ({
-        value: { isAnswered: true, text: '{"title":"Task","handoff":"Updated note"}' },
-      }))
+      on('model.complete', () => answered('Updated note'))
       await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+      await step($)
       await $.tool.call({ tool: WRITE_TOOL, body: 'Recent note' } as never)
       const reset = trigger === 'new_context'
       if (reset) await $.tool.call({ tool: NEW_CONTEXT_TOOL } as never)
@@ -326,44 +360,109 @@ describe('lineage lifecycle', () => {
     })
   }
 
-  test('only the note writer receives the full final tool results', async ($, on) => {
-    fakeHost(on)
+  test('auto compaction preserves both parallel results and puts instructions in a separate user message', async ($, on) => {
+    const { history } = fakeHost(on)
     on('session.start', ($, e) => ({ cwd: e.cwd }))
     const log = 'Test passed\n'.repeat(1_000) + 'End of log'
-    const error = 'Last test failed'
-    let prompt = ''
-    on('model.fork', ($, e) => {
-      prompt = e.prompt
-      return { value: { isAnswered: true, text: '{"title":"Tests","handoff":"Fix the failing test."}' } }
+    const calls = ['a', 'b'].map(id => ({ type: 'tool_use', id, name: 'Read', input: {} }))
+    const results = [log, 'Last test failed'].map((content, i) => ({
+      type: 'tool_result', tool_use_id: calls[i]!.id, content, is_error: i === 1,
+    }))
+    history.after = [
+      ...calls.map(call => ({
+        role: 'assistant' as const, text: '', toolUses: [{ tool_use_id: call.id, tool: call.name, input: call.input }],
+      })),
+      ...results.map(r => ({
+        role: 'user' as const, text: '', toolUses: [], toolResults: [{ tool_use_id: r.tool_use_id, text: r.content, isError: r.is_error }],
+      })),
+    ]
+    const exchange: ApiMessage[] = [{ role: 'assistant', content: calls }, { role: 'user', content: results }]
+    history.api.push(...exchange)
+    let prompt: ModelCompleteInput['promptMessages'] = []
+    on('model.complete', ($, e) => {
+      prompt = e.promptMessages ?? []
+      return answered('Fix the failing test.')
     })
     await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
-    const result = await $.session.compact({
-      trigger: 'automatic',
-      messages: [{
-        role: 'user', text: '', toolUses: [],
-        toolResults: [{ text: log, isError: false }, { text: error, isError: true }],
-      }],
-    } as never)
+    await step($)
+    const result = await $.session.compact({ trigger: 'auto', messages: history.after } as never)
 
-    expect(prompt.includes(log)).toBe(true)
-    expect(prompt).toContain(error)
+    expect(prompt.slice(1, -1)).toEqual(exchange)
+    expect(prompt[0]).toEqual(expect.objectContaining({ role: 'user' }))
+    expect(prompt.at(-1)).toEqual(expect.objectContaining({ role: 'user' }))
+    expect(prompt.at(-1)?.content[0]?.text).toContain(WRITE_TOOL)
+    expect(prompt.at(-1)?.content[0]?.text).not.toContain('Last test failed')
     expect(result.messages?.length).toBe(1)
     expect(result.messages?.[0]?.text).toContain('Fix the failing test.')
-    expect(result.messages?.[0]?.text).not.toContain(error)
+    expect(result.messages?.[0]?.text).not.toContain('Last test failed')
+  })
+
+  test('manual compaction preserves the last answer and forwards the requested focus', async ($, on) => {
+    const { history } = fakeHost(on)
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    const answer = { role: 'assistant' as const, content: [{ type: 'text', text: 'Build succeeded' }] }
+    history.api.push(answer)
+    history.after.push({ role: 'assistant', text: 'Build succeeded', toolUses: [] })
+    let prompt: ModelCompleteInput['promptMessages'] = []
+    on('model.complete', ($, e) => {
+      prompt = e.promptMessages ?? []
+      return answered('Ready to deploy')
+    })
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+    await step($)
+    const result = await $.session.compact({
+      trigger: 'manual', instructions: 'deployment status', messages: history.after,
+    })
+
+    expect(result.messages?.[0]?.text).toContain('Ready to deploy')
+    expect(prompt.slice(1, -1)).toEqual([answer])
+    expect(prompt.at(-1)?.content[0]?.text).toContain('deployment status')
+  })
+
+  test('an unresolved server call leaves automatic compaction to the host even with a saved note', async ($, on) => {
+    const { history } = fakeHost(on)
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    on('session.compact', () => ({ messages: [{ role: 'user', text: 'Host summary', toolUses: [] }] }))
+    on('model.complete', () => answered('Unexpected update'))
+    history.api.push({ role: 'assistant', content: [{ type: 'server_tool_use', id: 'server' }] })
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+    await $.tool.call({ tool: WRITE_TOOL, body: 'Saved note' } as never)
+    await step($)
+    const result = await $.session.compact({ trigger: 'auto', messages: [] })
+
+    expect(result.messages?.[0]?.text).toBe('Host summary')
+    expect((await $.tool.call({ tool: READ_TOOL } as never)).result).toContain('Saved note')
+  })
+
+  test('new_context waits through a paused step and uses the next complete request', async ($, on) => {
+    const { history } = fakeHost(on)
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    on('model.complete', () => answered('Finished work'))
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+    const reset = () => $.session.compact({ trigger: 'manual', instructions: RESET_INSTRUCTIONS, messages: [] })
+    await $.tool.call({ tool: NEW_CONTEXT_TOOL } as never)
+    history.paused = true
+    await step($)
+    expect((await reset()).skip).toContain('wait')
+    history.paused = false
+    await step($)
+    expect((await reset()).messages?.[0]?.text).toContain('Finished work')
   })
 
   test('failed refresh keeps recent messages with the saved note or uses normal compaction without one', async ($, on) => {
     fakeHost(on)
     on('session.start', ($, e) => ({ cwd: e.cwd }))
     on('session.compact', ($, e) => ({ messages: e.messages }))
-    on('model.fork', () => ({ value: { isAnswered: true, text: 'invalid plan' } }))
+    on('model.complete', () => ({ value: { isAnswered: true, text: 'unexpected text', usage } }))
     await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+    await step($)
     const compact = () => $.session.compact({
-      trigger: 'automatic',
+      trigger: 'auto',
       messages: [{ role: 'user', text: 'Latest request', toolUses: [] }],
     } as never)
 
     expect((await compact()).messages?.[0]?.text).toBe('Latest request')
+    await step($)
     await $.tool.call({ tool: WRITE_TOOL, body: 'Saved note' } as never)
     const result = await compact()
     expect(result.messages?.[0]?.text).toContain('Saved note')
@@ -374,15 +473,16 @@ describe('lineage lifecycle', () => {
     const { notes } = fakeHost(on)
     on('session.start', ($, e) => ({ cwd: e.cwd }))
     on('session.compact', ($, e) => ({ messages: e.messages }))
-    on('model.fork', () => {
+    on('model.complete', () => {
       const own = [...notes.values()][0]!
       own.body = 'Newer work'
       own.identity += '-external'
-      return { value: { isAnswered: true, text: '{"title":"Task","handoff":"Stale plan"}' } }
+      return answered('Stale plan')
     })
     await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+    await step($)
     const result = await $.session.compact({
-      trigger: 'automatic',
+      trigger: 'auto',
       messages: [{ role: 'user', text: 'request', toolUses: [] }],
     } as never)
 
@@ -395,18 +495,19 @@ describe('lineage lifecycle', () => {
     const { notes } = fakeHost(on)
     on('session.start', ($, e) => ({ cwd: e.cwd }))
     on('session.compact', ($, e) => ({ messages: e.messages }))
-    on('model.fork', () => {
+    on('model.complete', () => {
       const own = [...notes.values()][0]!
       const lineage = (own.metadata.handoff as { lineage: Record<string, unknown> }).lineage
       lineage.session_id = 'new-owner'
       lineage.root_session_id = 'new-owner'
       own.body = 'Private'
       own.identity += '-external'
-      return { value: { isAnswered: true, text: '{"title":"Task","handoff":"Stale plan"}' } }
+      return answered('Stale plan')
     })
     await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+    await step($)
     const result = await $.session.compact({
-      trigger: 'automatic',
+      trigger: 'auto',
       messages: [{ role: 'user', text: 'request', toolUses: [] }],
     } as never)
 
@@ -463,22 +564,24 @@ describe('lineage lifecycle', () => {
     fakeHost(on)
     on('session.start', ($, e) => ({ cwd: e.cwd }))
     on('turn.start', ($, e) => ({ turnId: e.turnId }))
-    on('model.fork', () => ({
-      value: {
-        isAnswered: true,
-        text: '{"title":"Child task","handoff":"# Child state\\n\\nContinue the delegated task."}',
-      },
-    }))
+    let owner: string | undefined
+    on('model.complete', ($, e) => {
+      owner = e.from?.agentId
+      return answered('# Child state\n\nContinue the delegated task.')
+    })
 
     await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
     await $.turn.start({ turnId: 'agent-turn', agentId: 'child', text: 'task' } as never)
+    await step($, 'child')
+    await step($)
 
     const result = await $.session.compact({
       agentId: 'child',
-      trigger: 'automatic',
+      trigger: 'auto',
       messages: [{ role: 'user', text: 'delegated request', toolUses: [] }],
     } as never)
 
+    expect(owner).toBe('child')
     expect(result.messages?.[0]?.text).toContain('# Child state')
     expect(result.messages?.[0]?.text).toContain('context window #2')
     expect(result.messages?.length).toBe(1)

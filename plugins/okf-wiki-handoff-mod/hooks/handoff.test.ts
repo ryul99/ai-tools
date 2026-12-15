@@ -5,7 +5,6 @@ import {
   agentGuidance,
   agentRemainingText,
   guidanceSection,
-  parsePlan,
   toolId,
 } from './handoff'
 
@@ -31,16 +30,5 @@ describe('handoff lifecycle copy', () => {
     expect(text).toContain('12,000')
     expect(text).toContain("does not expose the subagent's exact compaction threshold")
     expect(text).toContain(`cannot proactively target a subagent conversation with ${toolId(TOOL.newContext)}`)
-  })
-})
-
-describe('planner response', () => {
-  test('accepts one nonempty title and handoff object', () => {
-    expect(parsePlan('{"title":" Task ","handoff":" State "}')).toEqual({ title: 'Task', handoff: 'State' })
-  })
-
-  test('rejects malformed or blank plans', () => {
-    expect(parsePlan('not json')).toBe(undefined)
-    expect(parsePlan('{"title":"","handoff":"State"}')).toBe(undefined)
   })
 })

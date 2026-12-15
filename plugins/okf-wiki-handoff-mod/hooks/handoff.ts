@@ -1,7 +1,7 @@
 import type { SessionMessage } from 'claude-code'
 
-import { MARKER, isRecord } from '../shared/core/okf-wiki-handoff/common.ts'
-import { handoffPrompt, NOTE_STEWARDSHIP, NOTE_UPKEEP } from '../shared/core/okf-wiki-handoff/notes.ts'
+import { MARKER } from '../shared/core/okf-wiki-handoff/common.ts'
+import { NOTE_STEWARDSHIP, NOTE_UPKEEP } from '../shared/core/okf-wiki-handoff/notes.ts'
 
 export const PLUGIN = 'okf-wiki-handoff-mod'
 export const SECTION_ID = `${PLUGIN}:handoff`
@@ -24,8 +24,6 @@ export function toolId<Name extends string>(name: Name): `mcp__${typeof PLUGIN}_
 
 const TAIL_BUDGET_CHARS = 24_000
 
-export type Plan = { title: string; handoff: string }
-
 export const RESET_INSTRUCTIONS = `${MARKER} new_context`
 
 export const CONTINUE_PROMPT = `${MARKER} The context was reset to your handoff note at your request. Continue the task from the note.`
@@ -42,41 +40,6 @@ After compaction, you resume from \`${options.note}\`. The original messages sta
 /** Given to a subagent once its work runs long, after its note was already created at first use. */
 export function agentGuidance(options: { note: string; agentId: string }): string {
   return `${MARKER} Keep your own handoff note, \`${options.note}\`, current with \`${toolId(TOOL.write)}\` and \`${toolId(TOOL.edit)}\`. Write in the conversation's language. Only this note carries over after compaction. ${NOTE_UPKEEP} Treat the parent agent as the user and send it your final answer. Read past messages with \`${toolId(TOOL.historyRead)}\` and agent "${options.agentId}". Subagents cannot call \`${toolId(TOOL.newContext)}\`.`
-}
-
-export function plannerPrompt(options: {
-  current: string
-  instructions: string | undefined
-  recentResults: string | undefined
-}): string {
-  return [
-    `${MARKER} ${handoffPrompt(options.current, options.instructions)}`,
-    options.recentResults && `Latest tool results:\n<recent-tool-results>\n${options.recentResults}\n</recent-tool-results>`,
-    'Return only JSON with two string fields: "title" (short task title) and "handoff" (full note).',
-  ].filter(Boolean).join('\n\n')
-}
-
-export function parsePlan(reply: string): Plan | undefined {
-  const start = reply.indexOf('{')
-  const end = reply.lastIndexOf('}')
-  if (start === -1 || end <= start) {
-    return undefined
-  }
-  let value: unknown
-  try {
-    value = JSON.parse(reply.slice(start, end + 1))
-  } catch {
-    return undefined
-  }
-  if (!isRecord(value)) {
-    return undefined
-  }
-  const { title, handoff } = value
-  if (typeof title !== 'string' || title.trim() === '' || typeof handoff !== 'string' || handoff.trim() === '') {
-    return undefined
-  }
-
-  return { title: title.trim(), handoff: handoff.trim() }
 }
 
 function isPrompt(message: SessionMessage): boolean {
@@ -122,17 +85,6 @@ export function keptTail(messages: readonly SessionMessage[]): SessionMessage[] 
 
 export function latestPrompt(messages: readonly SessionMessage[]): string | undefined {
   return messages.findLast(isPrompt)?.text
-}
-
-export function recentToolResults(messages: readonly SessionMessage[]): string | undefined {
-  const results = messages.at(-1)?.toolResults ?? []
-  if (results.length === 0) {
-    return undefined
-  }
-
-  return results
-    .map(result => `[${result.isError ? 'error' : 'result'}] ${result.text}`)
-    .join('\n')
 }
 
 /** The session guidance, always in the system prompt, already names the note and how to keep it and look behind it. */

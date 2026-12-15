@@ -2,14 +2,13 @@ import { convertToLlm, estimateTokens, serializeConversation } from '@earendil-w
 import type { ExtensionContext, SessionProjection } from '@earendil-works/pi-coding-agent'
 import type { AssistantMessage, Message, Model, ThinkingLevel } from '@earendil-works/pi-ai'
 
-import { isRecord, MARKER } from '../shared/core/okf-wiki-handoff/common.ts'
-import { handoffPrompt } from '../shared/core/okf-wiki-handoff/notes.ts'
+import { MARKER } from '../shared/core/okf-wiki-handoff/common.ts'
+import { HANDOFF_OUTPUT_TOKENS, handoffInput, handoffPrompt } from '../shared/core/okf-wiki-handoff/notes.ts'
 
 export const DEFAULT_MARGIN_PERCENT = 5
 export const CONTINUE_PROMPT = `${MARKER} The context was reset to your handoff note at your request. Continue the task from the note.`
 
 const TAIL_BUDGET_CHARS = 24_000
-const OUTPUT_TOKENS = 8_192
 
 function successfulAssistant(messages: readonly Message[]): AssistantMessage | undefined {
   return messages.toReversed().find((message): message is AssistantMessage =>
@@ -21,7 +20,7 @@ function maintenanceMessage(current: string, instructions?: string): Message {
   return {
     role: 'user',
     timestamp: Date.now(),
-    content: `${handoffPrompt(current, instructions)}\n\nCall handoff_write exactly once with the full note. No other tools or text.`,
+    content: handoffPrompt('handoff_write', current, instructions),
   }
 }
 
@@ -82,7 +81,7 @@ export async function refreshNote(
   const model = physicalModel(ctx, previous)
   if (!model) throw new Error('No model is available to write the handoff note.')
 
-  const maxTokens = Math.min(OUTPUT_TOKENS, model.maxTokens, Math.floor(model.contextWindow / 4))
+  const maxTokens = Math.min(HANDOFF_OUTPUT_TOKENS, model.maxTokens, Math.floor(model.contextWindow / 4))
   const response = await ctx.modelRegistry.complete(model, {
     messages: [...context, maintenanceMessage(options.current, options.instructions)],
   }, {
@@ -93,22 +92,16 @@ export async function refreshNote(
   })
   options.signal?.throwIfAborted()
   const calls = response.content.filter(block => block.type === 'toolCall')
+  const note = handoffInput(calls[0]?.arguments)
   if (
     response.stopReason !== 'toolUse' ||
     response.content.some(block => block.type === 'text') ||
     calls.length !== 1 ||
     calls[0]?.name !== 'handoff_write' ||
     calls[0].argumentsError !== undefined ||
-    !isRecord(calls[0].arguments) ||
-    typeof calls[0].arguments.body !== 'string' ||
-    calls[0].arguments.body.trim() === '' ||
-    (calls[0].arguments.title !== undefined && typeof calls[0].arguments.title !== 'string')
+    !note
   ) {
     throw new Error('The handoff model did not call handoff_write exactly once.')
   }
-  const title = typeof calls[0].arguments.title === 'string' && calls[0].arguments.title.trim() !== ''
-    ? calls[0].arguments.title.trim()
-    : undefined
-
-  return { ...(title === undefined ? {} : { title }), body: calls[0].arguments.body.trim(), usage: response.usage }
+  return { ...note, usage: response.usage }
 }

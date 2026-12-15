@@ -42,6 +42,8 @@ import {
 } from '../shared/core/okf-wiki-handoff/notes.ts'
 import type { DirEntry, Host, LineageIndex, NoteObservations, Store } from '../shared/core/okf-wiki-handoff/notes.ts'
 import { ensureOkf, okfFailure, okfFolder } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
+import { pendingMessages, refreshNote } from './compaction'
+import type { RequestBoundary } from './compaction'
 import {
   CONTINUE_PROMPT,
   PLUGIN,
@@ -56,10 +58,7 @@ import {
   heldTurnText,
   keptTail,
   latestPrompt,
-  parsePlan,
   periodicReminder,
-  plannerPrompt,
-  recentToolResults,
   remainingText,
   toolId,
   urgentReminder,
@@ -488,6 +487,7 @@ async function dueReminder($: EngineInterface): Promise<string | undefined> {
     return undefined
   }
   const record = await sessionRecord($)
+  if (record.isResetPending) return undefined
   if (record.noteTokens === undefined) {
     // A fresh or just-compacted context starts even with its note.
     await saveRecord($, { ...record, noteTokens: tokens })
@@ -563,34 +563,32 @@ async function replaceWithHandoff(
   $: EngineInterface,
   observations: NoteObservations,
   e: SessionCompactInput,
-  options: { isReset: boolean; agentId: string | undefined },
+  isReset: boolean,
+  boundary: RequestBoundary,
 ): Promise<SessionCompactResult> {
-  const state = await accessState($, observations, options.agentId, 'read')
+  const suffix = await pendingMessages($, e.agentId, boundary)
+  if (!suffix) {
+    if (!isReset) throw new Error('The latest tool exchange is incomplete.')
+    boundary.pending = true
+    return { skip: 'The context reset will wait for the tool exchange to finish.' }
+  }
+
+  const state = await accessState($, observations, e.agentId, 'read')
   if (state === undefined) {
     throw new Error('the handoff bundle could not be created')
   }
   const { place, owner } = state
-  const record = await ownerRecord($, options.agentId)
+  const record = await ownerRecord($, e.agentId)
   const { checked, body: current } = await ownedNote(place.store, owner.concept, owner.lineage)
-  const reuse = options.isReset && current !== '' && isFreshForReset((await $.session.usage()).context.tokens, record.noteTokens)
+  const reuse = isReset && current !== '' && isFreshForReset((await $.session.usage()).context.tokens, record.noteTokens)
 
   let handoff = current
   let refreshed = false
   if (!reuse) {
     try {
-      const reply = await $.model.fork({
-        prompt: plannerPrompt({
-          current,
-          instructions: options.isReset ? undefined : e.instructions,
-          recentResults: recentToolResults(e.messages),
-        }),
-      })
-      const plan = reply.isAnswered ? parsePlan(reply.text) : undefined
-      if (!plan) {
-        throw new Error(reply.isAnswered ? 'invalid handoff plan' : `handoff request ended with ${reply.reason}`)
-      }
-      await writeNote(place.store, owner.concept, { title: plan.title, body: plan.handoff, lineage: owner.lineage, checked })
-      handoff = plan.handoff
+      const note = await refreshNote($, e.agentId, suffix, current, isReset ? undefined : e.instructions)
+      await writeNote(place.store, owner.concept, { ...note, lineage: owner.lineage, checked })
+      handoff = note.body
       refreshed = true
     } catch (error) {
       const latest = await ownedNote(place.store, owner.concept, owner.lineage)
@@ -600,7 +598,7 @@ async function replaceWithHandoff(
     }
   }
   const window = (record.window ?? 1) + 1
-  await saveOwnerRecord($, options.agentId, {
+  await saveOwnerRecord($, e.agentId, {
     writes: (record.writes ?? 0) + (refreshed ? 1 : 0),
     window,
     isGuided: record.isGuided,
@@ -608,7 +606,7 @@ async function replaceWithHandoff(
     heldTurnId: record.heldTurnId,
   })
 
-  const keepRecent = !options.isReset && !refreshed
+  const keepRecent = !isReset && !refreshed
   const tail = keepRecent ? keptTail(e.messages) : []
   const text = handoffMessage({
     handoff,
@@ -620,11 +618,11 @@ async function replaceWithHandoff(
   return { messages: [{ role: 'user', text, toolUses: [] }, ...tail] }
 }
 
-async function resetContext($: EngineInterface): Promise<void> {
+async function resetContext($: EngineInterface, boundary: RequestBoundary | undefined): Promise<void> {
   const agentId = undefined
   for (let attempt = 0; attempt < RESET_ATTEMPTS; attempt += 1) {
-    if ((await ownerRecord($, agentId)).isResetPending !== true) {
-      // A compaction or a held turn took the request back.
+    const before = await ownerRecord($, agentId)
+    if (boundary?.pending || !before.isResetPending) {
       return
     }
     try {
@@ -634,10 +632,12 @@ async function resetContext($: EngineInterface): Promise<void> {
       await $.clock.sleep(RESET_RETRY_MS)
       continue
     }
-    if ((await ownerRecord($, agentId)).isResetPending === true) {
-      // The compaction hook clears the flag; still set, the conversation was not replaced.
+    if (boundary?.pending) return
+    const after = await ownerRecord($, agentId)
+    // Default compaction also clears the flag but does not install a handoff note.
+    if (after.window === before.window) {
       $.ui.toast('okf handoff: new_context did not replace the conversation')
-      await saveOwnerRecord($, agentId, { ...(await ownerRecord($, agentId)), isResetPending: false })
+      await saveOwnerRecord($, agentId, { ...after, isResetPending: false })
 
       return
     }
@@ -836,12 +836,33 @@ async function startSession($: EngineInterface, observations: NoteObservations):
 export const register: Register = on => {
   // A second instance of the same session must not advance this client's revision.
   const observations: NoteObservations = new Map()
+  const requests = new Map<string | undefined, RequestBoundary>()
   on('session.start', async ($, e, next) => {
     observations.clear()
+    requests.clear()
     runtime.setup = startSession($, observations)
     await runtime.setup
 
     return next(e)
+  })
+
+  on('session.load', async ($, e, next) => {
+    const loaded = await next(e)
+    if (!loaded.skip) requests.clear()
+    return loaded
+  })
+
+  on('turn.step', async function* ($, e, next) {
+    // The cached prefix stops before this response, not at the end of the turn.
+    const rows = await $.session.messages({ agentId: e.agentId, last: 1 }).catch(() => undefined)
+    const uuid = rows && !('deny' in rows) ? rows.at(-1)?.uuid : undefined
+    requests.delete(e.agentId)
+    const result = yield* next(e)
+    if (uuid && result.stopReason !== null) {
+      const pending = result.stopReason === 'pause_turn' || result.serverToolUses?.some(call => call.endedAt === undefined) === true
+      requests.set(e.agentId, { uuid, pending })
+    }
+    return result
   })
 
   on('prompt.compose', async ($, e, next) => {
@@ -987,7 +1008,7 @@ export const register: Register = on => {
       } else {
         // A timer outlives this dispatch, and compaction runs only between turns.
         $.clock.after(0, () => {
-          void resetContext($)
+          void resetContext($, requests.get(undefined))
         })
       }
     }
@@ -1005,10 +1026,15 @@ export const register: Register = on => {
       e.instructions?.trim() === RESET_INSTRUCTIONS && record.isResetPending === true
     $.ui.status(`okf handoff: writing${e.agentId === undefined ? '' : ' subagent note'}`)
     try {
-      return await replaceWithHandoff($, observations, e, { isReset, agentId: e.agentId })
+      const boundary = requests.get(e.agentId)
+      if (!boundary) throw new Error('No request boundary is available for this conversation.')
+      const result = await replaceWithHandoff($, observations, e, isReset, boundary)
+      if (result.messages) requests.delete(e.agentId)
+      return result
     } catch (error) {
       $.ui.toast(`okf handoff failed, compacting as usual: ${errorText(error)}`)
-      if (isReset) {
+      requests.delete(e.agentId)
+      if (record.isResetPending) {
         await saveOwnerRecord($, e.agentId, { ...(await ownerRecord($, e.agentId)), isResetPending: false })
       }
 
