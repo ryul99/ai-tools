@@ -8,8 +8,7 @@ Requires a stable `okf` CLI version 0.4.0 or newer. See
 
 ## Continuing work
 
-The agent records the task's current state, decisions, and next steps in a
-note.
+The agent decides what to record in the note so it can pick up where it left off.
 
 - **Codex and Claude Code:** hooks restore the note alongside the host's
   compaction summary.

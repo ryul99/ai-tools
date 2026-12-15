@@ -13,7 +13,7 @@ import { HISTORY_TOOLS, historyNoteIndex, runHistoryTool } from '../shared/core/
 import type { HistoryToolName, Locator } from '../shared/core/okf-wiki-handoff/history.ts'
 import { childLineage, rootLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
 import type { HandoffLineage } from '../shared/core/okf-wiki-handoff/lineage.ts'
-import { EDITS_PROPERTY, editNote, ensureNote, lineageIndex, MAX_SEARCH_RESULTS, NOTE_CONTENT, NOTE_UPKEEP, noteText, ownedNote, ownNoteText, parseEdits, readNoteMetadata, savedText, searchNotesText, writeNote } from '../shared/core/okf-wiki-handoff/notes.ts'
+import { EDITS_PROPERTY, editNote, ensureNote, lineageIndex, MAX_SEARCH_RESULTS, NOTE_UPKEEP, noteText, ownedNote, ownNoteText, parseEdits, readNoteMetadata, savedText, searchNotesText, writeNote } from '../shared/core/okf-wiki-handoff/notes.ts'
 import type { LineageIndex, NoteObservations, Store } from '../shared/core/okf-wiki-handoff/notes.ts'
 import { locateOkf, OKF_MIN_VERSION, OKF_SOURCE } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
 import type { OkfCommand } from '../shared/core/okf-wiki-handoff/okf_cli.ts'
@@ -344,7 +344,6 @@ export default function (pi: ExtensionAPI) {
     const tools = pi.getActiveTools()
     const guidance = [
       `After compaction, you resume from \`${noteName(currentConcept(ctx))}\`. The original messages stay in the transcript. Keep the note current in the conversation's language. Use handoff_write to replace it, handoff_edit to revise it, and handoff_read to review it. ${NOTE_UPKEEP}`,
-      NOTE_CONTENT,
     ]
     if (tools.includes('context_remaining')) guidance.push('Check context_remaining before long steps.')
     if (tools.includes('new_context')) guidance.push('When space runs low, stop at a good point. Update the note, call new_context, and end with a one-line status. Work resumes automatically.')

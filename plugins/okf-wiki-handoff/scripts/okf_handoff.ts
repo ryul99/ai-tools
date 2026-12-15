@@ -25,7 +25,6 @@ import {
   EDITS_PROPERTY,
   editNote,
   MAX_SEARCH_RESULTS,
-  NOTE_CONTENT,
   NOTE_STEWARDSHIP,
   NOTE_UPKEEP,
   notePath,
@@ -265,8 +264,6 @@ function guidance(concept: string): string {
 
 Keep the note current without being asked, in the language of the conversation. ${NOTE_UPKEEP} ${NOTE_STEWARDSHIP}
 
-${NOTE_CONTENT}
-
 The \`handoff_*\` tools of the \`${SERVER_NAME}\` MCP server write, read and search the notes, each called with note="${name}", and its \`history_*\` tools reach the original messages. Load them with tool search if they are not loaded yet.`
 }
 
@@ -276,7 +273,7 @@ function agentGuidance(options: { concept: string; sessionConcept: string; sessi
 
   return `${MARKER} Your work as a subagent has run long, so you now keep a handoff note of your own, \`${name}\`. After a compaction only a summary of your conversation remains and you are told the note is there to read.
 
-Keep it current without being asked, in the language of your task. ${NOTE_UPKEEP} ${NOTE_CONTENT} Here the person is the agent that started you, and your final answer still goes to it.
+Keep it current without being asked, in the language of your task. ${NOTE_UPKEEP} Here the person is the agent that started you, and your final answer still goes to it.
 
 The \`handoff_*\` tools of the \`${SERVER_NAME}\` MCP server write and read the notes, each called with note="${name}"; load them with tool search if they are not loaded yet. The main agent's note \`${noteName(options.sessionConcept)}\` is yours to read but never to write, and \`history_read\` with session="${options.sessionId}" and agent="${options.agentId}" reads your own original messages.`
 }

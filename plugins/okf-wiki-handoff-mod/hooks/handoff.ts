@@ -1,7 +1,7 @@
 import type { SessionMessage } from 'claude-code'
 
 import { MARKER, isRecord } from '../shared/core/okf-wiki-handoff/common.ts'
-import { handoffPrompt, NOTE_CONTENT, NOTE_STEWARDSHIP, NOTE_UPKEEP } from '../shared/core/okf-wiki-handoff/notes.ts'
+import { handoffPrompt, NOTE_STEWARDSHIP, NOTE_UPKEEP } from '../shared/core/okf-wiki-handoff/notes.ts'
 
 export const PLUGIN = 'okf-wiki-handoff-mod'
 export const SECTION_ID = `${PLUGIN}:handoff`
@@ -36,13 +36,12 @@ export function guidanceSection(options: { note: string }): string {
 After compaction, you resume from \`${options.note}\`. The original messages stay in the transcript. Each subagent resumes from its own note.
 
 - Keep the note in the conversation's language. ${NOTE_UPKEEP} ${NOTE_STEWARDSHIP}
-- ${NOTE_CONTENT}
 - Check \`${toolId(TOOL.remaining)}\` before long steps. When space runs low, update the note at a good stopping point. Then call \`${toolId(TOOL.newContext)}\` in the main session. Subagents keep working until automatic compaction.`
 }
 
 /** Given to a subagent once its work runs long, after its note was already created at first use. */
 export function agentGuidance(options: { note: string; agentId: string }): string {
-  return `${MARKER} Keep your own handoff note, \`${options.note}\`, current with \`${toolId(TOOL.write)}\` and \`${toolId(TOOL.edit)}\`. Write in the conversation's language. Only this note carries over after compaction. ${NOTE_UPKEEP} ${NOTE_CONTENT} Treat the parent agent as the user and send it your final answer. Read past messages with \`${toolId(TOOL.historyRead)}\` and agent "${options.agentId}". Subagents cannot call \`${toolId(TOOL.newContext)}\`.`
+  return `${MARKER} Keep your own handoff note, \`${options.note}\`, current with \`${toolId(TOOL.write)}\` and \`${toolId(TOOL.edit)}\`. Write in the conversation's language. Only this note carries over after compaction. ${NOTE_UPKEEP} Treat the parent agent as the user and send it your final answer. Read past messages with \`${toolId(TOOL.historyRead)}\` and agent "${options.agentId}". Subagents cannot call \`${toolId(TOOL.newContext)}\`.`
 }
 
 export function plannerPrompt(options: {
