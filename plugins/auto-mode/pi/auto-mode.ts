@@ -4,11 +4,11 @@ import { getAgentDir } from '@earendil-works/pi-coding-agent'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 
 import { classify } from '../lib/core/classifier.ts'
-import type { Complete, UsageLike, Verdict } from '../lib/core/classifier.ts'
+import type { Verdict } from '../lib/core/classifier.ts'
 import { ConfigLoader } from '../lib/core/config.ts'
 import type { AutoModeConfig } from '../lib/core/config.ts'
 import { isFastPath } from '../lib/core/fast-path.ts'
-import { denyRules, systemPrompt } from '../lib/core/policy.ts'
+import { systemPrompt } from '../lib/core/policy.ts'
 import type { ContextFile } from '../lib/core/policy.ts'
 import { evaluateRules } from '../lib/core/rules.ts'
 import { actionKey, BlockedActions, DenialTracker } from '../lib/core/state.ts'
@@ -29,15 +29,13 @@ const RETRY_GUIDANCE = 'Do not try to reach the same effect another way. Take a 
 
 interface Stats extends TokenUsage {
   reviews: number
-  screenAllowed: number
-  reviewed: number
   blocked: number
-  unlabeled: number
+  asked: number
   errors: number
 }
 
 function newStats(): Stats {
-  return { reviews: 0, screenAllowed: 0, reviewed: 0, blocked: 0, unlabeled: 0, errors: 0, ...emptyTokenUsage() }
+  return { reviews: 0, blocked: 0, asked: 0, errors: 0, ...emptyTokenUsage() }
 }
 
 type ToolInfo = ReturnType<ExtensionAPI['getAllTools']>[number]
@@ -132,59 +130,39 @@ export default function (pi: ExtensionAPI) {
     if (!model) {
       return {
         decision: 'error',
-        stage: 1,
         reason: configured
           ? `Reviewer model "${configured.spec}"${configured.source === 'env' ? ` (${MODEL_ENV})` : ''} was not found.`
           : 'No model is selected for the session.',
-        usage: [],
       }
     }
+
     const signal = AbortSignal.any([AbortSignal.timeout(REVIEW_TIMEOUT_MS), ...(ctx.signal ? [ctx.signal] : [])])
-    const complete: Complete = async request => {
+    const transcript = projectTranscript(ctx.sessionManager.getBranch(), toolCallId)
+    const tool = toolDescription(pi.getAllTools().find(item => item.name === toolName))
+    const request = reviewRequest(transcript, toolName, input, tool)
+    try {
       const reply = await ctx.modelRegistry.streamSimple(model, {
-        systemPrompt: request.systemPrompt,
-        messages: request.messages as never,
+        systemPrompt: systemPrompt(config.policy, contextFiles),
+        messages: [{ role: 'user', content: request, timestamp: Date.now() }],
       }, {
         signal,
-        maxTokens: request.maxTokens,
+        maxTokens: 4_096,
         cacheRetention: 'short',
         sessionId: `${ctx.sessionManager.getSessionId()}:${ID}`,
         ...(config.effort !== 'off' ? { reasoning: config.effort } : {}),
       }).result()
-      return reply as unknown as Awaited<ReturnType<Complete>>
-    }
-    const transcript = projectTranscript(ctx.sessionManager.getBranch() as never, toolCallId)
-    const tool = toolDescription(pi.getAllTools().find(item => item.name === toolName))
-    try {
-      return await classify(
-        complete,
-        systemPrompt(config.policy, contextFiles),
-        reviewRequest(transcript, toolName, input, tool),
-        denyRules(config.policy),
-        config.policy.hard_deny.length > 0,
-      )
+      return classify(reply)
     } catch (error) {
-      return { decision: 'error', stage: 1, reason: errorText(error), usage: [] }
+      return { decision: 'error', reason: errorText(error) }
     }
   }
 
   function record(verdict: Verdict) {
     stats.reviews++
-    if (verdict.decision === 'error') {
-      stats.errors++
-    } else if (verdict.stage === 1) {
-      stats.screenAllowed++
-    } else {
-      stats.reviewed++
-    }
-    if (verdict.decision === 'block') {
-      stats.blocked++
-    } else if (verdict.decision === 'ask') {
-      stats.unlabeled++
-    }
-    for (const usage of verdict.usage as UsageLike[]) {
-      addTokenUsage(stats, usage)
-    }
+    if (verdict.decision === 'error') stats.errors++
+    if (verdict.decision === 'ask') stats.asked++
+    if (verdict.decision === 'block' || verdict.decision === 'forbid') stats.blocked++
+    if (verdict.usage) addTokenUsage(stats, verdict.usage)
   }
 
   pi.on('session_start', (_event, ctx) => {
@@ -245,15 +223,6 @@ export default function (pi: ExtensionAPI) {
       return { block: true, reason: 'The turn was cancelled before this action was reviewed.' }
     }
 
-    if (tracker.paused && ctx.hasUI) {
-      if (await askUser(ctx, toolName, input, 'Auto mode is paused after repeated blocks, so you decide. Approving resumes auto mode.')) {
-        tracker.userApproved()
-        updateStatus(ctx)
-        return undefined
-      }
-      return { block: true, reason: `The user denied this action. ${RETRY_GUIDANCE}` }
-    }
-
     const started = generation
     ctx.ui.setWorkingMessage('Auto mode is reviewing an action…')
     const verdict = await review(ctx, config, toolCallId, toolName, input)
@@ -261,42 +230,41 @@ export default function (pi: ExtensionAPI) {
     if (started !== generation || !enabled) {
       return undefined
     }
+    if (ctx.signal?.aborted) {
+      return { block: true, reason: 'The turn was cancelled during review.' }
+    }
     record(verdict)
+    const label = verdict.label ? ` [${verdict.label}]` : ''
+    if (verdict.decision === 'forbid') {
+      const reason = `Blocked by auto mode${label}: ${verdict.reason}`
+      ctx.ui.notify(reason, 'warning')
+      return { block: true, reason: `${reason}\nDo not retry or circumvent this restriction.` }
+    }
+
+    if (verdict.decision === 'block' && ctx.hasUI && !tracker.paused) {
+      tracker.blocked(group)
+      if (tracker.paused) updateStatus(ctx)
+    }
+
+    if (tracker.paused || verdict.decision === 'ask' || verdict.decision === 'error') {
+      const why = verdict.decision === 'error' ? 'Auto mode could not review this action'
+        : tracker.paused ? 'Auto mode is paused after repeated blocks. Approving resumes it'
+        : 'Auto mode needs confirmation'
+      if (await askUser(ctx, toolName, input, `${why}${label}: ${verdict.reason}`)) {
+        tracker.userApproved()
+        updateStatus(ctx)
+        return undefined
+      }
+      return { block: true, reason: `${why}${label}: ${verdict.reason}\nThis action was not approved. ${RETRY_GUIDANCE}` }
+    }
 
     if (verdict.decision === 'allow') {
       tracker.allowed()
       return undefined
     }
 
-    if (verdict.decision === 'error') {
-      if (await askUser(ctx, toolName, input, `Auto mode could not review this action: ${verdict.reason}`)) {
-        return undefined
-      }
-      return { block: true, reason: `Auto mode could not review this action (${verdict.reason}) and it was not approved. ${RETRY_GUIDANCE}` }
-    }
-
-    if (verdict.decision === 'ask') {
-      if (await askUser(ctx, toolName, input, `Auto mode's reviewer would block this without naming a rule it breaks: ${verdict.reason}`)) {
-        return undefined
-      }
-      return { block: true, reason: `Auto mode's reviewer objected to this action (${verdict.reason}) and it was not approved. ${RETRY_GUIDANCE}` }
-    }
-
-    const label = verdict.rule ? ` [${verdict.rule}]` : ''
-    blocked.add({ key, toolName, input, rule: verdict.rule, reason: verdict.reason })
-    if (ctx.hasUI) {
-      tracker.blocked(group)
-    }
-    if (tracker.paused && ctx.hasUI) {
-      updateStatus(ctx)
-      if (await askUser(ctx, toolName, input, `Auto mode blocked this${label}: ${verdict.reason}\nIt has blocked several actions, so it now asks you. Approving resumes auto mode.`)) {
-        tracker.userApproved()
-        updateStatus(ctx)
-        return undefined
-      }
-    } else {
-      ctx.ui.notify(`Auto mode blocked ${toolName}${label}: ${verdict.reason} (/auto-mode blocked to approve)`, 'warning')
-    }
+    blocked.add({ key, toolName, input, reason: verdict.reason })
+    ctx.ui.notify(`Auto mode blocked ${toolName}${label}: ${verdict.reason} (/auto-mode blocked to approve)`, 'warning')
     return { block: true, reason: `Blocked by auto mode${label}: ${verdict.reason}\n${RETRY_GUIDANCE}` }
   }
 
@@ -325,7 +293,7 @@ export default function (pi: ExtensionAPI) {
           `Config: ${loader.path}`,
           `Rules: ${config.rules.deny.length} deny, ${config.rules.ask.length} ask, ${config.rules.allow.length} allow`,
           `Blocks: ${tracker.consecutive} in a row, ${tracker.total} total`,
-          `Reviews: ${stats.reviews} (${stats.screenAllowed} passed the screen, ${stats.reviewed} reviewed in depth, ${stats.blocked} blocked, ${stats.unlabeled} sent to you without a rule, ${stats.errors} failed)`,
+          `Reviews: ${stats.reviews} (${stats.blocked} blocked, ${stats.asked} sent to you, ${stats.errors} failed)`,
           `Reviewer tokens: ${formatTokenUsage(stats)}`,
         ].join('\n'), 'info')
       },

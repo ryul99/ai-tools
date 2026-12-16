@@ -62,7 +62,6 @@ export interface BlockedAction {
   key: string
   toolName: string
   input: unknown
-  rule?: string
   reason: string
 }
 

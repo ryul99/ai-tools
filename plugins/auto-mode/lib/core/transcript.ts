@@ -13,7 +13,6 @@ interface EntryLike {
 const FIELD_LIMIT = 4_000
 const TRANSCRIPT_LIMIT = 48_000
 const TRIM_BATCH = 8_000
-const FIRST_MESSAGE_LIMIT = 6_000
 
 function clip(text: string, limit: number): string {
   if (text.length <= limit) {
@@ -58,9 +57,8 @@ export function projectTranscript(entries: EntryLike[], pendingCallId?: string):
     if (message?.role === 'user') {
       const text = messageText(message.content).trim()
       if (text !== '') {
-        const limit = users.size === 0 ? FIRST_MESSAGE_LIMIT : FIELD_LIMIT
         users.add(items.length)
-        items.push(JSON.stringify({ role: 'user', text: clip(text, limit) }))
+        items.push(JSON.stringify({ role: 'user', text }))
       }
     } else if (message?.role === 'assistant' && Array.isArray(message.content)) {
       for (const block of message.content) {
@@ -78,23 +76,27 @@ function windowTranscript(items: string[], users: Set<number>): string {
   let total = items.reduce((sum, item) => sum + item.length + 1, 0)
   if (total <= TRANSCRIPT_LIMIT) return items.join('\n')
 
-  // Evict whole batches so the next few reviews share a prefix. Never evict a
-  // user instruction just to make room for future actions.
-  const firstUser = users.values().next().value
-  const marker = (omitted: number) => JSON.stringify({ omitted })
-  total += marker(items.length).length + 1
+  // Evict old calls in batches for prefix caching, but keep instructions in order.
+  const retained: string[] = []
+  total += JSON.stringify({ omitted: items.length, omittedUsers: users.size }).length + 1
   let start = 0
-  while (total > TRANSCRIPT_LIMIT && start < items.length - 1) {
+  while (total > TRANSCRIPT_LIMIT && start < items.length) {
     const target = total - TRIM_BATCH
     do {
-      if (start !== firstUser) total -= items[start].length + 1
+      if (users.has(start)) retained.push(items[start])
+      else total -= items[start].length + 1
       start++
-    } while (total > target && start < items.length - 1 && !users.has(start))
+    } while (total > target && start < items.length && !users.has(start))
   }
-  const pinned = firstUser !== undefined && firstUser < start ? [items[firstUser]] : []
-  const omitted = start - pinned.length
-  if (!omitted) return items.join('\n')
-  return [...pinned, marker(omitted), ...items.slice(start)].join('\n')
+
+  // Never truncate a restriction into a partial grant. Only drop whole instructions
+  // when the user messages alone exceed the budget, keeping the newest ones.
+  let omittedUsers = 0
+  while (total > TRANSCRIPT_LIMIT && omittedUsers < retained.length) {
+    total -= retained[omittedUsers++].length + 1
+  }
+  const marker = JSON.stringify({ omitted: start - retained.length, omittedUsers: omittedUsers || undefined })
+  return [...retained.slice(omittedUsers), marker, ...items.slice(start)].join('\n')
 }
 
 const DESCRIPTION_LIMIT = 1_500
@@ -109,7 +111,7 @@ export interface ToolDescription {
 export function reviewRequest(transcript: string, toolName: string, input: unknown, tool?: ToolDescription): string {
   // Keep the pending-only fields last: the next review can reuse even large arguments.
   const pending = JSON.stringify({
-    ...actionRecord(toolName, input),
+    role: 'agent', tool: toolName, arguments: input,
     pending: true,
     description: tool?.text.trim() ? {
       source: tool.source,

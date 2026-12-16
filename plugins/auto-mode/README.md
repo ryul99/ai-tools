@@ -1,40 +1,48 @@
 # Auto Mode
 
-Reviews Pi tool calls before they run. Routine actions proceed without
-prompts; a second model reviews the rest against a written policy. Enabled
-by default.
+Reviews Pi tool calls before execution. Enabled by default. This is a
+best-effort guardrail, not a sandbox.
 
 ## Review order
 
 1. Check `rules.deny`, `rules.ask`, then `rules.allow`; the first match wins.
 2. Allow one-time approvals, recognized read-only actions, and `write`/`edit`
-   within the working directory. Protected paths such as `.git` and `.env`
+   inside the working directory. Protected paths such as `.git` and `.env`
    still need review; symlinks are resolved first.
-3. Screen remaining actions with the reviewer, then review flagged actions
-   in depth.
+3. For remaining calls, request one structured assessment of the action's
+   intrinsic risk, user authorization, policy outcome, constraints, and rationale.
 
-After 3 consecutive reviewer blocks or 20 in a session, automatic review
-pauses and asks you to decide. Approval resumes it.
+The reviewer uses [OpenAI Codex Guardian's security policy](prompts/guardian/policy.md)
+and a [template adapted for Pi](prompts/guardian/policy_template.md).
+[Source and license](prompts/guardian/NOTICE). Pi does not give the reviewer
+investigation tools or assume that the agent runs in a sandbox.
 
-This is a best-effort guardrail, not a sandbox.
+- Low and medium risk normally pass unless the policy denies the action.
+- High risk requires narrow scope and at least medium authorization.
+- Missing material evidence, insufficient authorization for a high-risk action
+  or consequential external change, and invalid reviews require confirmation.
+  Without a UI, unconfirmed requests do not run.
+- Critical risk and explicit prohibitions cannot be approved from the blocked
+  actions list. Other denials can be approved once. After 3 consecutive or
+  20 total overridable blocks, Auto Mode asks you to decide until you approve.
+
+## Review context
+
+The reviewer sees project instructions, user messages, prior tool calls and
+one pending action. Tool results and assistant prose are excluded. Codemode's
+own effects are reviewed separately from the resolved calls it makes through
+`tools.*`. Schema discovery is not an invocation of the service being described.
+
+The 48,000-character history budget prioritizes whole user instructions. Old
+calls are removed in batches to preserve prompt cache reuse. Only when user
+messages alone exceed the budget are older instructions dropped. Omissions
+are marked. The pending action is separate and its arguments are not clipped.
 
 ## Commands
 
 - `/auto-mode on|off`: toggle review for this session.
-- `/auto-mode status`: show the model, blocks, and review counts.
-- `/auto-mode blocked`: approve a recently blocked action once.
-
-## Reviewer context and caching
-
-The reviewer sees user messages and tool calls, not tool results or agent
-explanations. Pending and past calls share the same format through the tool
-arguments so consecutive reviews can reuse that prefix. When history exceeds
-48,000 characters, Auto Mode drops older entries in batches, keeping the first
-user message and the latest entry. A batch stops before a user instruction
-that still fits.
-
-`/auto-mode status` reports reviewer tokens, not request counts. New arguments
-and instructions count as input even when the earlier prefix was cached.
+- `/auto-mode status`: show the reviewer, decisions, failures, and token usage.
+- `/auto-mode blocked`: approve a recently blocked action once on retry.
 
 ## Configuration
 
@@ -45,8 +53,9 @@ Create `~/.pi/agent/auto-mode.json`; changes reload automatically.
 - `effort`: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`;
   defaults to `low`.
 - `rules`: `deny`, `ask`, and `allow` lists of `tool` or `tool(pattern)`
-  strings. `*` matches any text.
-- `soft_deny`, `allow`, `environment`: plain-English policy lists. Custom
-  lists replace defaults; include `"$defaults"` to retain them.
-- `hard_deny`: reviewer rules that block even user-requested actions; empty
-  by default. Write deny policies as `label: rule` strings.
+  strings. `*` matches any text. These rules run before model review.
+- `environment`, `allow`, `soft_deny`, `hard_deny`: plain-English lists for
+  the reviewer. They supplement Guardian's policy rather than replacing it.
+  Existing `"$defaults"` entries are accepted but no longer needed. A local
+  `allow` exception or explicit authorization can clear a `soft_deny`, but
+  not a `hard_deny`, user restriction, or absolute policy prohibition.
