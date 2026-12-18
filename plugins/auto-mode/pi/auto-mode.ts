@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { getAgentDir } from '@earendil-works/pi-coding-agent'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 
-import { assessmentTool, classify } from '../lib/core/classifier.ts'
+import { assessmentPayload, assessmentTool, reviewWithRetries } from '../lib/core/classifier.ts'
 import type { Verdict } from '../lib/core/classifier.ts'
 import { ConfigLoader } from '../lib/core/config.ts'
 import type { AutoModeConfig } from '../lib/core/config.ts'
@@ -15,7 +15,7 @@ import { actionKey, BlockedActions, DenialTracker } from '../lib/core/state.ts'
 import { renderAction, ReviewTranscript } from '../lib/core/transcript.ts'
 import type { ToolDescription } from '../lib/core/transcript.ts'
 import { errorText } from '../shared/core/common.ts'
-import { addTokenUsage, emptyTokenUsage, formatTokenUsage } from '../shared/core/token-usage.ts'
+import { emptyTokenUsage, formatTokenUsage } from '../shared/core/token-usage.ts'
 import type { TokenUsage } from '../shared/core/token-usage.ts'
 import { envOverride, findModelBySpec } from '../shared/pi/models.ts'
 import { registerSubcommands } from '../shared/pi/subcommands.ts'
@@ -140,18 +140,20 @@ export default function (pi: ExtensionAPI) {
     const signal = AbortSignal.any([AbortSignal.timeout(REVIEW_TIMEOUT_MS), ...(ctx.signal ? [ctx.signal] : [])])
     const tool = toolDescription(pi.getAllTools().find(item => item.name === toolName))
     try {
-      const reply = await ctx.modelRegistry.streamSimple(model, {
+      const context = {
         systemPrompt: systemPrompt(config.policy, contextFiles),
         tools: [assessmentTool],
         messages: transcript.messages(ctx.sessionManager.getBranch(), toolCallId, toolName, input, tool),
-      }, {
+      }
+      return await reviewWithRetries(() => ctx.modelRegistry.streamSimple(model, context, {
         signal,
+        onPayload: assessmentPayload,
+        maxRetries: 0, // Share one retry budget across provider errors and missing assessments.
         maxTokens: 4_096,
         cacheRetention: 'short',
         sessionId: `${ctx.sessionManager.getSessionId()}:${ID}`,
         ...(config.effort !== 'off' ? { reasoning: config.effort } : {}),
-      }).result()
-      return classify(reply)
+      }).result(), signal, stats)
     } catch (error) {
       return { decision: 'error', reason: errorText(error) }
     }
@@ -161,7 +163,6 @@ export default function (pi: ExtensionAPI) {
     stats.reviews++
     if (verdict.decision === 'error') stats.errors++
     if (verdict.decision === 'block' || verdict.decision === 'forbid') stats.blocked++
-    if (verdict.usage) addTokenUsage(stats, verdict.usage)
   }
 
   pi.on('session_start', (_event, ctx) => {

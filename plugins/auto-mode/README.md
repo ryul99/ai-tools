@@ -14,7 +14,15 @@ best-effort guardrail, not a sandbox.
 
 Auto Mode requires exactly one tool call, `submit_assessment`, and ignores
 any accompanying text. Pi requests strict arguments where supported. Auto Mode
-validates the call and its arguments locally without executing it.
+validates the call and its arguments locally without executing it. On OpenAI
+Responses and Codex Responses, it requires a tool call and disables parallel
+tool calls.
+
+If the reviewer ends with `stop` or Pi identifies a transient API error, Auto
+Mode retries up to twice (three attempts including the initial request).
+All attempts share a 90-second timeout. A valid denial is never retried.
+`/auto-mode status` counts one review per action and includes token usage from
+all attempts, including failed ones.
 
 The reviewer uses [OpenAI Codex Guardian's security policy](prompts/guardian/policy.md)
 and a [template adapted for Pi](prompts/guardian/policy_template.md).
