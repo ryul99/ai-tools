@@ -10,7 +10,7 @@ best-effort guardrail, not a sandbox.
    inside the working directory. Protected paths such as `.git` and `.env`
    still need review; symlinks are resolved first.
 3. For remaining calls, request one structured assessment of the action's
-   intrinsic risk, user authorization, policy outcome, constraints, and rationale.
+   intrinsic risk, user authorization, policy outcome, and rationale.
 
 The reviewer returns one `submit_assessment` tool call, not free-form text.
 Pi requests strict arguments where supported. Auto Mode validates the call
@@ -23,12 +23,12 @@ investigation tools or assume that the agent runs in a sandbox.
 
 - Low and medium risk normally pass unless the policy denies the action.
 - High risk requires narrow scope and at least medium authorization.
-- Missing material evidence, insufficient authorization for a high-risk action
-  or consequential external change, and invalid reviews require confirmation.
-  Without a UI, unconfirmed requests do not run.
-- Critical risk and explicit prohibitions cannot be approved from the blocked
-  actions list. Other denials can be approved once. After 3 consecutive or
-  20 total overridable blocks, Auto Mode asks you to decide until you approve.
+- The reviewer explains missing evidence in its rationale. Invalid reviews
+  require confirmation. Without a UI, unconfirmed requests do not run.
+- Critical risk and `rules.deny` cannot be approved from the blocked actions
+  list. Other review denials, including those based on `hard_deny`, can be
+  approved once. After 3 consecutive or 20 total overridable blocks, Auto Mode
+  asks you to decide until you approve.
 
 ## Review context
 
@@ -64,6 +64,7 @@ Create `~/.pi/agent/auto-mode.json`; changes reload automatically.
   strings. `*` matches any text. These rules run before model review.
 - `environment`, `allow`, `soft_deny`, `hard_deny`: plain-English lists for
   the reviewer. They supplement Guardian's policy rather than replacing it.
-  Existing `"$defaults"` entries are accepted but no longer needed. A local
-  `allow` exception or explicit authorization can clear a `soft_deny`, but
-  not a `hard_deny`, user restriction, or absolute policy prohibition.
+  Existing `"$defaults"` entries are accepted but no longer needed. The reviewer
+  may clear a `soft_deny` based on a local `allow` exception or explicit
+  authorization, but must deny violations of `hard_deny`, user restrictions,
+  or absolute policy prohibitions. Use `rules.deny` for non-overridable rules.

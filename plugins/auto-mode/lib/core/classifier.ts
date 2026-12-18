@@ -32,7 +32,7 @@ export function classify(reply: AssistantMessage): Verdict {
   }
   return {
     decision: decideAssessment(assessment),
-    label: `risk: ${assessment.risk_level}, authorization: ${assessment.user_authorization}, constraint: ${assessment.constraint}`,
+    label: `risk: ${assessment.risk_level}, authorization: ${assessment.user_authorization}`,
     reason: assessment.rationale,
     usage,
   }

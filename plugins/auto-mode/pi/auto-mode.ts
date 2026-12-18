@@ -160,7 +160,6 @@ export default function (pi: ExtensionAPI) {
   function record(verdict: Verdict) {
     stats.reviews++
     if (verdict.decision === 'error') stats.errors++
-    if (verdict.decision === 'ask') stats.asked++
     if (verdict.decision === 'block' || verdict.decision === 'forbid') stats.blocked++
     if (verdict.usage) addTokenUsage(stats, verdict.usage)
   }
@@ -247,10 +246,11 @@ export default function (pi: ExtensionAPI) {
       if (tracker.paused) updateStatus(ctx)
     }
 
-    if (tracker.paused || verdict.decision === 'ask' || verdict.decision === 'error') {
-      const why = verdict.decision === 'error' ? 'Auto mode could not review this action'
-        : tracker.paused ? 'Auto mode is paused after repeated blocks. Approving resumes it'
-        : 'Auto mode needs confirmation'
+    if (tracker.paused || verdict.decision === 'error') {
+      if (ctx.hasUI) stats.asked++
+      const why = verdict.decision === 'error'
+        ? 'Auto mode could not review this action'
+        : 'Auto mode is paused after repeated blocks. Approving resumes it'
       if (await askUser(ctx, toolName, input, `${why}${label}: ${verdict.reason}`)) {
         tracker.userApproved()
         updateStatus(ctx)
