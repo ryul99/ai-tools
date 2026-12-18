@@ -1,33 +1,32 @@
-import { decideAssessment, parseAssessment } from './decision.ts'
+import type { AssistantMessage, Tool, Usage } from '@earendil-works/pi-ai'
 
-export interface UsageLike {
-  input: number
-  output: number
-  cacheRead: number
-  cacheWrite: number
-}
+import { assessmentSchema, decideAssessment, parseAssessment } from './decision.ts'
 
-interface ReplyLike {
-  content: Array<{ type: string, text?: string }>
-  stopReason: string
-  errorMessage?: string
-  usage?: UsageLike
+export const assessmentTool: Tool = {
+  name: 'submit_assessment',
+  description: 'Report the security assessment of the pending action without executing it.',
+  parameters: assessmentSchema,
+  constrainedSampling: { type: 'json_schema', strict: 'prefer' },
 }
 
 export interface Verdict {
   decision: ReturnType<typeof decideAssessment> | 'error'
   label?: string
   reason: string
-  usage?: UsageLike
+  usage?: Usage
 }
 
-export function classify(reply: ReplyLike): Verdict {
+export function classify(reply: AssistantMessage): Verdict {
   const { usage, stopReason } = reply
-  if (stopReason !== 'stop') {
+  if (stopReason !== 'toolUse') {
     return { decision: 'error', reason: reply.errorMessage ?? `The review ended with "${stopReason}".`, usage }
   }
-  const text = reply.content.filter(block => block.type === 'text').map(block => block.text).join('\n')
-  const assessment = parseAssessment(text)
+  const output = reply.content.filter(block => block.type !== 'thinking')
+  const call = output[0]
+  if (output.length !== 1 || call.type !== 'toolCall' || call.name !== assessmentTool.name || call.argumentsError !== undefined) {
+    return { decision: 'error', reason: 'Expected exactly one assessment tool call and no text.', usage }
+  }
+  const assessment = parseAssessment(call.arguments)
   if (!assessment) {
     return { decision: 'error', reason: 'The reviewer did not return a valid assessment.', usage }
   }

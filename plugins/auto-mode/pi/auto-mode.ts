@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { getAgentDir } from '@earendil-works/pi-coding-agent'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 
-import { classify } from '../lib/core/classifier.ts'
+import { assessmentTool, classify } from '../lib/core/classifier.ts'
 import type { Verdict } from '../lib/core/classifier.ts'
 import { ConfigLoader } from '../lib/core/config.ts'
 import type { AutoModeConfig } from '../lib/core/config.ts'
@@ -143,6 +143,7 @@ export default function (pi: ExtensionAPI) {
     try {
       const reply = await ctx.modelRegistry.streamSimple(model, {
         systemPrompt: systemPrompt(config.policy, contextFiles),
+        tools: [assessmentTool],
         messages: [{ role: 'user', content: request, timestamp: Date.now() }],
       }, {
         signal,

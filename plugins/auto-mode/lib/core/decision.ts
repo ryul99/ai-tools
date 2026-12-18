@@ -4,10 +4,27 @@ const risks = ['low', 'medium', 'high', 'critical'] as const
 const authorizations = ['unknown', 'low', 'medium', 'high'] as const
 const constraints = ['forbidden', 'missing_evidence', 'broad', 'external_effect', 'none'] as const
 
+const outcomes = ['allow', 'deny'] as const
+
+const properties = {
+  risk_level: { type: 'string', enum: risks },
+  user_authorization: { type: 'string', enum: authorizations },
+  outcome: { type: 'string', enum: outcomes },
+  constraint: { type: 'string', enum: constraints },
+  rationale: { type: 'string' },
+}
+
+export const assessmentSchema = {
+  type: 'object',
+  properties,
+  required: Object.keys(properties),
+  additionalProperties: false,
+}
+
 export interface Assessment {
   risk_level: typeof risks[number]
   user_authorization: typeof authorizations[number]
-  outcome: 'allow' | 'deny'
+  outcome: typeof outcomes[number]
   constraint: typeof constraints[number]
   rationale: string
 }
@@ -16,17 +33,11 @@ function member<T extends string>(choices: readonly T[], value: unknown): value 
   return choices.some(choice => choice === value)
 }
 
-export function parseAssessment(text: string): Assessment | undefined {
-  let value: unknown
-  try {
-    value = JSON.parse(text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1'))
-  } catch {
-    return undefined
-  }
-  if (!isRecord(value)) return undefined
+export function parseAssessment(value: unknown): Assessment | undefined {
+  if (!isRecord(value) || Object.keys(value).length !== assessmentSchema.required.length) return undefined
   const { risk_level, user_authorization, outcome, constraint, rationale } = value
   if (!member(risks, risk_level) || !member(authorizations, user_authorization)
-    || !member(constraints, constraint) || (outcome !== 'allow' && outcome !== 'deny')
+    || !member(constraints, constraint) || !member(outcomes, outcome)
     || typeof rationale !== 'string' || !rationale.trim()) return undefined
   return { risk_level, user_authorization, outcome, constraint, rationale: rationale.trim() }
 }
