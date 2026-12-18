@@ -12,9 +12,9 @@ best-effort guardrail, not a sandbox.
 3. For remaining calls, request one structured assessment of the action's
    intrinsic risk, user authorization, policy outcome, and rationale.
 
-The reviewer returns one `submit_assessment` tool call, not free-form text.
-Pi requests strict arguments where supported. Auto Mode validates the call
-and its arguments locally without executing it.
+Auto Mode requires exactly one tool call, `submit_assessment`, and ignores
+any accompanying text. Pi requests strict arguments where supported. Auto Mode
+validates the call and its arguments locally without executing it.
 
 The reviewer uses [OpenAI Codex Guardian's security policy](prompts/guardian/policy.md)
 and a [template adapted for Pi](prompts/guardian/policy_template.md).

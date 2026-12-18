@@ -21,10 +21,16 @@ export function classify(reply: AssistantMessage): Verdict {
   if (stopReason !== 'toolUse') {
     return { decision: 'error', reason: reply.errorMessage ?? `The review ended with "${stopReason}".`, usage }
   }
-  const output = reply.content.filter(block => block.type !== 'thinking')
-  const call = output[0]
-  if (output.length !== 1 || call.type !== 'toolCall' || call.name !== assessmentTool.name || call.argumentsError !== undefined) {
-    return { decision: 'error', reason: 'Expected exactly one assessment tool call and no text.', usage }
+  const calls = reply.content.filter(block => block.type === 'toolCall')
+  if (calls.length !== 1) {
+    return { decision: 'error', reason: `Expected one tool call, received ${calls.length}.`, usage }
+  }
+  const [call] = calls
+  if (call.name !== assessmentTool.name) {
+    return { decision: 'error', reason: `The reviewer called a tool other than ${assessmentTool.name}.`, usage }
+  }
+  if (call.argumentsError !== undefined) {
+    return { decision: 'error', reason: 'Could not parse the assessment tool arguments.', usage }
   }
   const assessment = parseAssessment(call.arguments)
   if (!assessment) {
