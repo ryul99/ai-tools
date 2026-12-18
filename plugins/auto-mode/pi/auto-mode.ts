@@ -12,7 +12,7 @@ import { systemPrompt } from '../lib/core/policy.ts'
 import type { ContextFile } from '../lib/core/policy.ts'
 import { evaluateRules } from '../lib/core/rules.ts'
 import { actionKey, BlockedActions, DenialTracker } from '../lib/core/state.ts'
-import { projectTranscript, renderAction, reviewRequest } from '../lib/core/transcript.ts'
+import { renderAction, ReviewTranscript } from '../lib/core/transcript.ts'
 import type { ToolDescription } from '../lib/core/transcript.ts'
 import { errorText } from '../shared/core/common.ts'
 import { addTokenUsage, emptyTokenUsage, formatTokenUsage } from '../shared/core/token-usage.ts'
@@ -90,6 +90,7 @@ export default function (pi: ExtensionAPI) {
   let enabled = true
   let generation = 0
   let contextFiles: ContextFile[] = []
+  let transcript = new ReviewTranscript()
   let stats = newStats()
   let shownWarnings = ''
   let queue: Promise<unknown> = Promise.resolve()
@@ -137,14 +138,12 @@ export default function (pi: ExtensionAPI) {
     }
 
     const signal = AbortSignal.any([AbortSignal.timeout(REVIEW_TIMEOUT_MS), ...(ctx.signal ? [ctx.signal] : [])])
-    const transcript = projectTranscript(ctx.sessionManager.getBranch(), toolCallId)
     const tool = toolDescription(pi.getAllTools().find(item => item.name === toolName))
-    const request = reviewRequest(transcript, toolName, input, tool)
     try {
       const reply = await ctx.modelRegistry.streamSimple(model, {
         systemPrompt: systemPrompt(config.policy, contextFiles),
         tools: [assessmentTool],
-        messages: [{ role: 'user', content: request, timestamp: Date.now() }],
+        messages: transcript.messages(ctx.sessionManager.getBranch(), toolCallId, toolName, input, tool),
       }, {
         signal,
         maxTokens: 4_096,
@@ -167,6 +166,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.on('session_start', (_event, ctx) => {
+    transcript = new ReviewTranscript()
     stats = newStats()
     updateStatus(ctx)
   })

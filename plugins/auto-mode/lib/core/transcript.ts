@@ -1,4 +1,4 @@
-import type { TextContent } from '@earendil-works/pi-ai'
+import type { UserMessage } from '@earendil-works/pi-ai'
 
 import { messageText } from '../../shared/core/common.ts'
 
@@ -42,8 +42,8 @@ export function renderAction(toolName: string, input: unknown): string {
   return `${toolName} ${JSON.stringify(clipValues(input), null, 1)}`
 }
 
-function actionRecord(tool: string, input: unknown) {
-  return { role: 'agent', tool, arguments: clipValues(input) }
+function actionRecord(tool: string, input: unknown, description?: ReturnType<typeof describeTool>): string {
+  return JSON.stringify({ role: 'agent', tool, arguments: input, description })
 }
 
 /**
@@ -51,7 +51,11 @@ function actionRecord(tool: string, input: unknown) {
  * agent's prose, its reasoning, or any tool output, so that neither the agent nor content it read
  * can argue with the reviewer. Read-only lookups are left out as noise.
  */
-export function projectTranscript(entries: EntryLike[], pendingCallId?: string): string[] {
+function projectTranscript(
+  entries: EntryLike[],
+  currentCallId: string,
+  descriptions: ReadonlyMap<string, ReturnType<typeof describeTool>>,
+): string[] {
   const items: string[] = []
   const users = new Set<number>()
   for (const entry of entries) {
@@ -64,8 +68,8 @@ export function projectTranscript(entries: EntryLike[], pendingCallId?: string):
       }
     } else if (message?.role === 'assistant' && Array.isArray(message.content)) {
       for (const block of message.content) {
-        if (block?.type === 'toolCall' && block.id !== pendingCallId && !READ_ONLY_TOOLS.has(block.name)) {
-          items.push(JSON.stringify(actionRecord(block.name, block.arguments)))
+        if (block?.type === 'toolCall' && block.id !== currentCallId && !READ_ONLY_TOOLS.has(block.name)) {
+          items.push(actionRecord(block.name, clipValues(block.arguments), descriptions.get(block.id)))
         }
       }
     }
@@ -110,20 +114,25 @@ export interface ToolDescription {
   trusted: boolean
 }
 
-export function reviewRequest(transcript: string[], toolName: string, input: unknown, tool?: ToolDescription): TextContent[] {
-  // Keep the pending-only fields last: the next review can reuse even large arguments.
-  const pending = JSON.stringify({
-    role: 'agent', tool: toolName, arguments: input,
-    pending: true,
-    description: tool?.text.trim() ? {
-      source: tool.source,
-      trust: tool.trusted ? 'extension' : 'untrusted',
-      text: clip(tool.text.trim(), DESCRIPTION_LIMIT),
-    } : undefined,
-  })
-  // Keep record boundaries stable across reviews, even when providers concatenate text blocks.
-  return [
-    ...transcript.map((line): TextContent => ({ type: 'text', text: `${line}\n` })),
-    { type: 'text', text: pending },
-  ]
+function describeTool(tool?: ToolDescription) {
+  if (!tool?.text.trim()) return undefined
+  return {
+    source: tool.source,
+    trust: tool.trusted ? 'extension' : 'untrusted',
+    text: clip(tool.text.trim(), DESCRIPTION_LIMIT),
+  }
+}
+
+export class ReviewTranscript {
+  // Session entries omit tool descriptions. Keep the one actually reviewed, not a later registry version.
+  private readonly descriptions = new Map<string, ReturnType<typeof describeTool>>()
+
+  messages(entries: EntryLike[], callId: string, toolName: string, input: unknown, tool?: ToolDescription): UserMessage[] {
+    const description = describeTool(tool)
+    if (description) this.descriptions.set(callId, description)
+    const records = projectTranscript(entries, callId, this.descriptions)
+    records.push(actionRecord(toolName, input, description))
+    const timestamp = Date.now()
+    return records.map(content => ({ role: 'user', content, timestamp }))
+  }
 }

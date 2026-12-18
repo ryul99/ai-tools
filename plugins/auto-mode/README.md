@@ -37,6 +37,10 @@ one pending action. Tool results and assistant prose are excluded. Codemode's
 own effects are reviewed separately from the resolved calls it makes through
 `tools.*`. Schema discovery is not an invocation of the service being described.
 
+Each JSON record is a separate message. Only the final record is under
+review. When a call becomes history, its message stays the same unless
+a long argument is clipped. Tool descriptions are retained for the session.
+
 The 48,000-character history budget prioritizes whole user instructions. Old
 calls are removed in batches to preserve prompt cache reuse. Only when user
 messages alone exceed the budget are older instructions dropped. Omissions
