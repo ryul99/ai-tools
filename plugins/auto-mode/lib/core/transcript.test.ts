@@ -12,9 +12,20 @@ function action(id: string, input: unknown, name = 'edit') {
   return { type: 'message', message: { role: 'assistant', content: [call] } }
 }
 
-function records(text: string) {
-  return text.split('\n').map(line => JSON.parse(line))
+function records(blocks: ReturnType<typeof reviewRequest>) {
+  return blocks.map(({ type, text }, index) => {
+    assert.equal(type, 'text')
+    assert.equal(text.endsWith('\n'), index < blocks.length - 1)
+    return JSON.parse(text)
+  })
 }
+
+test('a review without history contains only the pending block', () => {
+  const request = reviewRequest(projectTranscript([]), 'edit', { path: 'notes.md' })
+  assert.deepEqual(records(request), [
+    { role: 'agent', tool: 'edit', arguments: { path: 'notes.md' }, pending: true },
+  ])
+})
 
 test('the next review shares the previous prefix through the pending arguments', () => {
   const input = { path: 'notes.md', text: 'x'.repeat(3_500) }
@@ -23,10 +34,11 @@ test('the next review shares the previous prefix through the pending arguments',
     text: 'Edit a document', source: 'MCP', trusted: false,
   })
   const next = reviewRequest(projectTranscript(entries), 'edit', { path: 'more.md' })
-  const argumentOffset = first.indexOf(input.text)
-  assert.notEqual(argumentOffset, -1)
-  assert.ok(next.startsWith(first.slice(0, argumentOffset + input.text.length)))
   assert.equal(records(first).length, 2)
+  assert.deepEqual(next[0], first[0])
+  const argumentOffset = first[1].text.indexOf(input.text)
+  assert.notEqual(argumentOffset, -1)
+  assert.ok(next[1].text.startsWith(first[1].text.slice(0, argumentOffset + input.text.length)))
   const history = records(next)
   assert.equal(history.length, 3)
   assert.equal(history[1].pending, undefined)
@@ -54,23 +66,23 @@ test('only user messages carry authority; tool data cannot add a record', () => 
 test('long reviews retain the first instruction and a stable recent prefix across appends', () => {
   const edit = (i: number) => action(String(i), { i, text: 'x'.repeat(1_000) })
   const history: Parameters<typeof projectTranscript>[0] = [user('Keep the originals')]
-  let previous = ''
+  let previous: string[] = []
   for (let i = 0; i < 120; i++) {
     history.push(edit(i))
     const current = projectTranscript(history)
-    assert.ok(current.length <= 48_000)
-    const lines = records(current)
+    assert.ok(current.join('\n').length <= 48_000)
+    const lines = current.map(line => JSON.parse(line))
     assert.equal(lines[0].text, 'Keep the originals')
     assert.equal(lines.at(-1).arguments.i, i)
-    if (previous && !current.startsWith(previous)) {
+    if (previous.some((line, index) => current[index] !== line)) {
       assert.ok(lines[1].omitted > 0)
       assert.equal(lines[2].arguments.i, lines[1].omitted)
       const extended = projectTranscript([...history, edit(i + 1), edit(i + 2)])
-      assert.ok(extended.startsWith(current + '\n'))
+      assert.deepEqual(extended.slice(0, current.length), current)
     }
     previous = current
   }
-  assert.ok(records(previous)[1].omitted > 0)
+  assert.ok(JSON.parse(previous[1]).omitted > 0)
 })
 
 test('batch trimming stops before a user boundary that still fits', () => {
@@ -79,7 +91,7 @@ test('batch trimming stops before a user boundary that still fits', () => {
     user('Do not push'),
     ...Array.from({ length: 15 }, (_, i) => action(String(i), { text: 'y'.repeat(3_000) })),
   ]
-  const lines = records(projectTranscript(entries))
+  const lines = projectTranscript(entries).map(line => JSON.parse(line))
   assert.equal(lines[1].omitted, 1)
   assert.equal(lines[2].text, 'Do not push')
 })

@@ -1,3 +1,5 @@
+import type { TextContent } from '@earendil-works/pi-ai'
+
 import { messageText } from '../../shared/core/common.ts'
 
 import { READ_ONLY_TOOLS } from './fast-path.ts'
@@ -49,7 +51,7 @@ function actionRecord(tool: string, input: unknown) {
  * agent's prose, its reasoning, or any tool output, so that neither the agent nor content it read
  * can argue with the reviewer. Read-only lookups are left out as noise.
  */
-export function projectTranscript(entries: EntryLike[], pendingCallId?: string): string {
+export function projectTranscript(entries: EntryLike[], pendingCallId?: string): string[] {
   const items: string[] = []
   const users = new Set<number>()
   for (const entry of entries) {
@@ -72,9 +74,9 @@ export function projectTranscript(entries: EntryLike[], pendingCallId?: string):
   return windowTranscript(items, users)
 }
 
-function windowTranscript(items: string[], users: Set<number>): string {
+function windowTranscript(items: string[], users: Set<number>): string[] {
   let total = items.reduce((sum, item) => sum + item.length + 1, 0)
-  if (total <= TRANSCRIPT_LIMIT) return items.join('\n')
+  if (total <= TRANSCRIPT_LIMIT) return items
 
   // Evict old calls in batches for prefix caching, but keep instructions in order.
   const retained: string[] = []
@@ -96,7 +98,7 @@ function windowTranscript(items: string[], users: Set<number>): string {
     total -= retained[omittedUsers++].length + 1
   }
   const marker = JSON.stringify({ omitted: start - retained.length, omittedUsers: omittedUsers || undefined })
-  return [...retained.slice(omittedUsers), marker, ...items.slice(start)].join('\n')
+  return [...retained.slice(omittedUsers), marker, ...items.slice(start)]
 }
 
 const DESCRIPTION_LIMIT = 1_500
@@ -108,7 +110,7 @@ export interface ToolDescription {
   trusted: boolean
 }
 
-export function reviewRequest(transcript: string, toolName: string, input: unknown, tool?: ToolDescription): string {
+export function reviewRequest(transcript: string[], toolName: string, input: unknown, tool?: ToolDescription): TextContent[] {
   // Keep the pending-only fields last: the next review can reuse even large arguments.
   const pending = JSON.stringify({
     role: 'agent', tool: toolName, arguments: input,
@@ -119,5 +121,9 @@ export function reviewRequest(transcript: string, toolName: string, input: unkno
       text: clip(tool.text.trim(), DESCRIPTION_LIMIT),
     } : undefined,
   })
-  return transcript ? `${transcript}\n${pending}` : pending
+  // Keep record boundaries stable across reviews, even when providers concatenate text blocks.
+  return [
+    ...transcript.map((line): TextContent => ({ type: 'text', text: `${line}\n` })),
+    { type: 'text', text: pending },
+  ]
 }
