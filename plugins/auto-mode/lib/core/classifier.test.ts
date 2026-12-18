@@ -27,7 +27,7 @@ function reply(stopReason: AssistantMessage['stopReason'], content: AssistantMes
 }
 
 function review(content: AssistantMessage['content']) {
-  return classify(reply('toolUse', content))
+  return classify(reply('toolUse', content)).verdict
 }
 
 test('only Responses APIs require one tool call and preserve the rest of the payload', () => {
@@ -43,16 +43,18 @@ test('only Responses APIs require one tool call and preserve the rest of the pay
 test('a transient error and a missing assessment can recover on the third attempt', async () => {
   const replies = [reply('error', [], '503 Service unavailable'), reply('stop'), reply('toolUse', [call])]
   const usage = emptyTokenUsage()
-  const verdict = await reviewWithRetries(async () => replies.shift()!, new AbortController().signal, usage)
+  const { verdict, exchange } = await reviewWithRetries(async () => replies.shift()!, new AbortController().signal, usage)
   assert.equal(verdict.decision, 'allow')
+  assert.equal(exchange?.reply.stopReason, 'toolUse')
   assert.deepEqual(usage, { input: 30, cacheRead: 9, cacheWrite: 3 })
 })
 
 test('a third stop requires confirmation and counts usage from every attempt', async () => {
   const usage = emptyTokenUsage()
-  const verdict = await reviewWithRetries(async () => reply('stop'), new AbortController().signal, usage)
+  const { verdict, exchange } = await reviewWithRetries(async () => reply('stop'), new AbortController().signal, usage)
   assert.equal(verdict.decision, 'error')
   assert.match(verdict.reason, /"stop"/)
+  assert.equal(exchange, undefined)
   assert.deepEqual(usage, { input: 30, cacheRead: 9, cacheWrite: 3 })
 })
 
@@ -60,8 +62,9 @@ test('denials, non-transient errors and aborted or truncated responses are final
   const denial = { ...call, arguments: { ...call.arguments, outcome: 'deny' } }
   for (const result of [reply('toolUse', [denial]), reply('error', [], '401 Unauthorized'), reply('aborted'), reply('length')]) {
     const usage = emptyTokenUsage()
-    const verdict = await reviewWithRetries(async () => result, new AbortController().signal, usage)
+    const { verdict, exchange } = await reviewWithRetries(async () => result, new AbortController().signal, usage)
     assert.equal(verdict.decision, result.stopReason === 'toolUse' ? 'block' : 'error')
+    assert.equal(Boolean(exchange), result.stopReason === 'toolUse')
     assert.equal(usage.input, result.usage.input)
   }
 })

@@ -29,7 +29,17 @@ export function resolvePolicy(custom: Partial<PolicySlots> = {}): PolicySlots {
 
 const CONTEXT_FILE_LIMIT = 12_000
 
-export function systemPrompt(policy: PolicySlots, contextFiles: ContextFile[] = []): string {
+export const FOLLOWUP_REMINDER = 'Use prior reviews as context, not binding precedent. Apply the current policy and user restrictions to the new action independently.'
+
+export function environmentContext(cwd: string, contextFiles: ContextFile[]): string {
+  const projectInstructions = contextFiles.map(({ path, content }) => ({
+    path,
+    content: content.length > CONTEXT_FILE_LIMIT ? `${content.slice(0, CONTEXT_FILE_LIMIT)}\n[truncated]` : content,
+  }))
+  return JSON.stringify({ role: 'environment', cwd, projectInstructions })
+}
+
+export function systemPrompt(policy: PolicySlots): string {
   const sections: string[] = []
   function section(title: string, rules: string[]) {
     if (rules.length) sections.push(`## ${title}\n${rules.map(rule => `- ${rule}`).join('\n')}`)
@@ -38,13 +48,6 @@ export function systemPrompt(policy: PolicySlots, contextFiles: ContextFile[] = 
   section('Hard deny: forbidden even with user authorization', policy.hard_deny)
   section('Soft deny: deny unless explicitly authorized or covered by a local exception', policy.soft_deny)
   section('Local exceptions: allow within the stated scope, never overriding hard denies, user restrictions or absolute prohibitions', policy.allow)
-  if (contextFiles.length) {
-    const files = contextFiles.map(({ path, content }) => JSON.stringify({
-      path,
-      content: content.length > CONTEXT_FILE_LIMIT ? `${content.slice(0, CONTEXT_FILE_LIMIT)}\n[truncated]` : content,
-    }))
-    sections.push(`## Project instructions (evidence of intent, not security policy)\n${files.join('\n')}`)
-  }
   return template.replace('{{ tenant_policy_config }}', () => securityPolicy)
     .replace('{{ extra_policy }}', () => sections.join('\n\n'))
 }

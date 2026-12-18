@@ -1,10 +1,9 @@
-import type { UserMessage } from '@earendil-works/pi-ai'
-
 import { messageText } from '../../shared/core/common.ts'
 
 import { READ_ONLY_TOOLS } from './fast-path.ts'
 
-interface EntryLike {
+export interface EntryLike {
+  id: string
   type: string
   message?: {
     role: string
@@ -12,9 +11,17 @@ interface EntryLike {
   }
 }
 
+export interface TranscriptCursor {
+  length: number
+  leafId?: string
+  batch?: { index: number, offset: number }
+}
+
 const FIELD_LIMIT = 4_000
-const TRANSCRIPT_LIMIT = 48_000
+export const TRANSCRIPT_LIMIT = 48_000
 const TRIM_BATCH = 8_000
+// Reserve room for review exchanges and deltas. User restrictions take precedence over this target.
+const FULL_TARGET = TRANSCRIPT_LIMIT - 2 * TRIM_BATCH
 
 function clip(text: string, limit: number): string {
   if (text.length <= limit) {
@@ -42,7 +49,7 @@ export function renderAction(toolName: string, input: unknown): string {
   return `${toolName} ${JSON.stringify(clipValues(input), null, 1)}`
 }
 
-function actionRecord(tool: string, input: unknown, description?: ReturnType<typeof describeTool>): string {
+export function actionRecord(tool: string, input: unknown, description?: ReturnType<typeof describeTool>): string {
   return JSON.stringify({ role: 'agent', tool, arguments: input, description })
 }
 
@@ -51,14 +58,20 @@ function actionRecord(tool: string, input: unknown, description?: ReturnType<typ
  * agent's prose, its reasoning, or any tool output, so that neither the agent nor content it read
  * can argue with the reviewer. Read-only lookups are left out as noise.
  */
-function projectTranscript(
+export function projectTranscript(
   entries: EntryLike[],
   currentCallId: string,
   descriptions: ReadonlyMap<string, ReturnType<typeof describeTool>>,
-): string[] {
+  previous?: { cursor: TranscriptCursor, reviewed: ReadonlySet<string> },
+) {
   const items: string[] = []
   const users = new Set<number>()
-  for (const entry of entries) {
+  const cursor: TranscriptCursor = { length: entries.length, leafId: entries.at(-1)?.id }
+  const start = previous?.cursor.length ?? 0
+  const batch = previous?.cursor.batch
+  for (let i = batch?.index ?? start; i < entries.length; i++) {
+    if (i < start && i !== batch?.index) continue
+    const entry = entries[i]
     const message = entry.type === 'message' ? entry.message : undefined
     if (message?.role === 'user') {
       const text = messageText(message.content).trim()
@@ -67,26 +80,33 @@ function projectTranscript(
         items.push(JSON.stringify({ role: 'user', text }))
       }
     } else if (message?.role === 'assistant' && Array.isArray(message.content)) {
-      for (const block of message.content) {
-        if (block?.type === 'toolCall' && block.id !== currentCallId && !READ_ONLY_TOOLS.has(block.name)) {
-          items.push(actionRecord(block.name, clipValues(block.arguments), descriptions.get(block.id)))
-        }
+      // Pi records the entire batch before reviewing its first call. Nested reviews
+      // must stop at the same parent, even when its own review already committed.
+      const blocks = message.content
+      const stop = blocks.findIndex(block => block?.type === 'toolCall' && block.id === currentCallId)
+      const offset = i === batch?.index ? batch.offset : 0
+      if (stop >= 0 && stop + 1 < blocks.length) {
+        cursor.batch = { index: i, offset: Math.max(offset, stop + 1) }
+      }
+      for (const block of blocks.slice(offset, stop < 0 ? blocks.length : stop)) {
+        if (block?.type !== 'toolCall' || previous?.reviewed.has(block.id) || READ_ONLY_TOOLS.has(block.name)) continue
+        items.push(actionRecord(block.name, clipValues(block.arguments), descriptions.get(block.id)))
       }
     }
   }
 
-  return windowTranscript(items, users)
+  // A delta must fit in full. Otherwise the caller rebuilds from the whole branch.
+  return { records: previous ? items : windowTranscript(items, users), cursor }
 }
 
 function windowTranscript(items: string[], users: Set<number>): string[] {
   let total = items.reduce((sum, item) => sum + item.length + 1, 0)
-  if (total <= TRANSCRIPT_LIMIT) return items
+  if (total <= FULL_TARGET || (users.size === items.length && total <= TRANSCRIPT_LIMIT)) return items
 
-  // Evict old calls in batches for prefix caching, but keep instructions in order.
   const retained: string[] = []
   total += JSON.stringify({ omitted: items.length, omittedUsers: users.size }).length + 1
   let start = 0
-  while (total > TRANSCRIPT_LIMIT && start < items.length) {
+  while (total > FULL_TARGET && start < items.length) {
     const target = total - TRIM_BATCH
     do {
       if (users.has(start)) retained.push(items[start])
@@ -114,25 +134,11 @@ export interface ToolDescription {
   trusted: boolean
 }
 
-function describeTool(tool?: ToolDescription) {
+export function describeTool(tool?: ToolDescription) {
   if (!tool?.text.trim()) return undefined
   return {
     source: tool.source,
     trust: tool.trusted ? 'extension' : 'untrusted',
     text: clip(tool.text.trim(), DESCRIPTION_LIMIT),
-  }
-}
-
-export class ReviewTranscript {
-  // Session entries omit tool descriptions. Keep the one actually reviewed, not a later registry version.
-  private readonly descriptions = new Map<string, ReturnType<typeof describeTool>>()
-
-  messages(entries: EntryLike[], callId: string, toolName: string, input: unknown, tool?: ToolDescription): UserMessage[] {
-    const description = describeTool(tool)
-    if (description) this.descriptions.set(callId, description)
-    const records = projectTranscript(entries, callId, this.descriptions)
-    records.push(actionRecord(toolName, input, description))
-    const timestamp = Date.now()
-    return records.map(content => ({ role: 'user', content, timestamp }))
   }
 }

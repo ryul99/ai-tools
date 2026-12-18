@@ -45,14 +45,27 @@ one pending action. Tool results and assistant prose are excluded. Codemode's
 own effects are reviewed separately from the resolved calls it makes through
 `tools.*`. Schema discovery is not an invocation of the service being described.
 
-Each JSON record is a separate message. Only the final record is under
-review. When a call becomes history, its message stays the same unless
-a long argument is clipped. Tool descriptions are retained for the session.
+Auto Mode keeps a separate, in-memory reviewer conversation. The first
+review sends the working directory and project instructions, then a
+transcript and a separate approval request in one multi-part user message.
+Each transcript record is JSON. History stops before the pending call in a
+batch, including when reviewing a child of that call. Only the pending action
+is under review; its arguments are never clipped.
 
-The 48,000-character history budget prioritizes whole user instructions. Old
-calls are removed in batches to preserve prompt cache reuse. Only when user
-messages alone exceed the budget are older instructions dropped. Omissions
-are marked. The pending action is separate and its arguments are not clipped.
+Follow-ups preserve the previous request prefix for prompt caching and append
+only new evidence and the next approval request. A reminder treats past
+decisions as context, not authorization. Valid assessments (including denials)
+are replayed with their matching submission receipts, not any accompanying
+prose. A receipt does not imply execution. No extra model turn is needed.
+Failed or cancelled reviews do not advance the transcript cursor.
+
+The reviewer rebuilds from the current branch on session or branch changes,
+compaction, mode toggles, reviewer or policy changes, or a change to the
+environment record. It also rebuilds when prior exchanges and new history
+exceed 48,000 characters. A rebuild targets 32,000 characters to leave room
+for follow-ups. It clips long historical arguments and drops old calls before
+user instructions. Only the hard limit can displace whole user instructions.
+Omissions are marked.
 
 ## Commands
 

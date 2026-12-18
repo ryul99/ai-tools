@@ -8,11 +8,12 @@ import type { Verdict } from '../lib/core/classifier.ts'
 import { ConfigLoader } from '../lib/core/config.ts'
 import type { AutoModeConfig } from '../lib/core/config.ts'
 import { isFastPath } from '../lib/core/fast-path.ts'
-import { systemPrompt } from '../lib/core/policy.ts'
+import { environmentContext, systemPrompt } from '../lib/core/policy.ts'
 import type { ContextFile } from '../lib/core/policy.ts'
+import { ReviewSession } from '../lib/core/review-session.ts'
 import { evaluateRules } from '../lib/core/rules.ts'
 import { actionKey, BlockedActions, DenialTracker } from '../lib/core/state.ts'
-import { renderAction, ReviewTranscript } from '../lib/core/transcript.ts'
+import { renderAction } from '../lib/core/transcript.ts'
 import type { ToolDescription } from '../lib/core/transcript.ts'
 import { errorText } from '../shared/core/common.ts'
 import { emptyTokenUsage, formatTokenUsage } from '../shared/core/token-usage.ts'
@@ -90,7 +91,7 @@ export default function (pi: ExtensionAPI) {
   let enabled = true
   let generation = 0
   let contextFiles: ContextFile[] = []
-  let transcript = new ReviewTranscript()
+  let session = new ReviewSession()
   let stats = newStats()
   let shownWarnings = ''
   let queue: Promise<unknown> = Promise.resolve()
@@ -126,7 +127,7 @@ export default function (pi: ExtensionAPI) {
     return ctx.ui.confirm('Auto mode: allow this action?', `${why}\n\n${shortAction(toolName, input)}`)
   }
 
-  async function review(ctx: ExtensionContext, config: AutoModeConfig, toolCallId: string, toolName: string, input: unknown): Promise<Verdict> {
+  async function review(ctx: ExtensionContext, config: AutoModeConfig, toolCallId: string, toolName: string, input: unknown, parentId?: string): Promise<Verdict> {
     const { model, configured } = reviewerModel(ctx, config)
     if (!model) {
       return {
@@ -140,12 +141,16 @@ export default function (pi: ExtensionAPI) {
     const signal = AbortSignal.any([AbortSignal.timeout(REVIEW_TIMEOUT_MS), ...(ctx.signal ? [ctx.signal] : [])])
     const tool = toolDescription(pi.getAllTools().find(item => item.name === toolName))
     try {
-      const context = {
-        systemPrompt: systemPrompt(config.policy, contextFiles),
-        tools: [assessmentTool],
-        messages: transcript.messages(ctx.sessionManager.getBranch(), toolCallId, toolName, input, tool),
-      }
-      return await reviewWithRetries(() => ctx.modelRegistry.streamSimple(model, context, {
+      const prompt = systemPrompt(config.policy)
+      const pending = session.prepare({
+        reviewer: JSON.stringify([model.provider, model.api, model.id, config.effort]),
+        systemPrompt: prompt,
+        environment: environmentContext(ctx.cwd, contextFiles),
+        midConversationSystem: !!model.compat && 'supportsMidConvoSystemMessages' in model.compat
+          && model.compat.supportsMidConvoSystemMessages === true,
+      }, ctx.sessionManager.getBranch(), { id: toolCallId, parentId, name: toolName, input, tool })
+      const context = { systemPrompt: prompt, tools: [assessmentTool], messages: pending.messages }
+      const { verdict, exchange } = await reviewWithRetries(() => ctx.modelRegistry.streamSimple(model, context, {
         signal,
         onPayload: assessmentPayload,
         maxRetries: 0, // Share one retry budget across provider errors and missing assessments.
@@ -154,6 +159,8 @@ export default function (pi: ExtensionAPI) {
         sessionId: `${ctx.sessionManager.getSessionId()}:${ID}`,
         ...(config.effort !== 'off' ? { reasoning: config.effort } : {}),
       }).result(), signal, stats)
+      if (exchange && !signal.aborted) pending.commit(exchange)
+      return verdict
     } catch (error) {
       return { decision: 'error', reason: errorText(error) }
     }
@@ -165,8 +172,15 @@ export default function (pi: ExtensionAPI) {
     if (verdict.decision === 'block' || verdict.decision === 'forbid') stats.blocked++
   }
 
+  function resetSession() {
+    session = new ReviewSession()
+  }
+
+  pi.on('session_tree', resetSession)
+  pi.on('session_compact', resetSession)
   pi.on('session_start', (_event, ctx) => {
-    transcript = new ReviewTranscript()
+    resetSession()
+    contextFiles = []
     stats = newStats()
     updateStatus(ctx)
   })
@@ -226,7 +240,7 @@ export default function (pi: ExtensionAPI) {
 
     const started = generation
     ctx.ui.setWorkingMessage('Auto mode is reviewing an action…')
-    const verdict = await review(ctx, config, toolCallId, toolName, input)
+    const verdict = await review(ctx, config, toolCallId, toolName, input, group)
     ctx.ui.setWorkingMessage()
     if (started !== generation || !enabled) {
       return undefined
@@ -273,6 +287,7 @@ export default function (pi: ExtensionAPI) {
   function setEnabled(value: boolean, ctx: ExtensionContext) {
     enabled = value
     generation++
+    resetSession()
     if (enabled) {
       tracker.userApproved()
     }

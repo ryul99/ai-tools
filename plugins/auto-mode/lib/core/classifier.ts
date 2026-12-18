@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { isRetryableAssistantError, retryDelayMs } from '@earendil-works/pi-ai'
-import type { Api, AssistantMessage, Tool } from '@earendil-works/pi-ai'
+import type { Api, AssistantMessage, Tool, ToolResultMessage } from '@earendil-works/pi-ai'
 
 import { isRecord } from '../../shared/core/common.ts'
 import { addTokenUsage } from '../../shared/core/token-usage.ts'
@@ -22,6 +22,16 @@ export interface Verdict {
   reason: string
 }
 
+export interface ReviewExchange {
+  reply: AssistantMessage
+  result: ToolResultMessage
+}
+
+export interface ReviewResult {
+  verdict: Verdict
+  exchange?: ReviewExchange
+}
+
 export function assessmentPayload(payload: unknown, model: { api: Api }) {
   if (model.api !== 'openai-responses' && model.api !== 'openai-codex-responses') return undefined
   if (!isRecord(payload)) return undefined
@@ -34,7 +44,7 @@ export async function reviewWithRetries(
   request: () => Promise<AssistantMessage>,
   signal: AbortSignal,
   usage: TokenUsage,
-): Promise<Verdict> {
+): Promise<ReviewResult> {
   for (let attempt = 1; ; attempt++) {
     signal.throwIfAborted()
     const reply = await request()
@@ -49,29 +59,44 @@ export async function reviewWithRetries(
   }
 }
 
-export function classify(reply: AssistantMessage): Verdict {
+function failure(reason: string): ReviewResult {
+  return { verdict: { decision: 'error', reason } }
+}
+
+export function classify(reply: AssistantMessage): ReviewResult {
   const { stopReason } = reply
   if (stopReason !== 'toolUse') {
-    return { decision: 'error', reason: reply.errorMessage ?? `The review ended with "${stopReason}".` }
+    return failure(reply.errorMessage ?? `The review ended with "${stopReason}".`)
   }
   const calls = reply.content.filter(block => block.type === 'toolCall')
   if (calls.length !== 1) {
-    return { decision: 'error', reason: `Expected one tool call, received ${calls.length}.` }
+    return failure(`Expected one tool call, received ${calls.length}.`)
   }
   const [call] = calls
   if (call.name !== assessmentTool.name) {
-    return { decision: 'error', reason: `The reviewer called a tool other than ${assessmentTool.name}.` }
+    return failure(`The reviewer called a tool other than ${assessmentTool.name}.`)
   }
   if (call.argumentsError !== undefined) {
-    return { decision: 'error', reason: 'Could not parse the assessment tool arguments.' }
+    return failure('Could not parse the assessment tool arguments.')
   }
   const assessment = parseAssessment(call.arguments)
   if (!assessment) {
-    return { decision: 'error', reason: 'The reviewer did not return a valid assessment.' }
+    return failure('The reviewer did not return a valid assessment.')
   }
   return {
-    decision: decideAssessment(assessment),
-    label: `risk: ${assessment.risk_level}, authorization: ${assessment.user_authorization}`,
-    reason: assessment.rationale,
+    verdict: {
+      decision: decideAssessment(assessment),
+      label: `risk: ${assessment.risk_level}, authorization: ${assessment.user_authorization}`,
+      reason: assessment.rationale,
+    },
+    exchange: {
+      // Ignored prose must not become reviewer guidance on the next turn. Keep signed reasoning paired with the call.
+      reply: { ...reply, content: reply.content.filter(block => block.type !== 'text') },
+      result: {
+        role: 'toolResult', toolCallId: call.id, toolName: call.name,
+        content: [{ type: 'text', text: 'Assessment recorded.' }],
+        isError: false, timestamp: Date.now(),
+      },
+    },
   }
 }
