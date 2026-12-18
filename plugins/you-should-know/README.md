@@ -1,22 +1,20 @@
 # You should know
 
-Shows useful observations above Pi's editor based on the session and tool
-results. Enabled by default. The review model cannot run tools or change the
-conversation.
+[Install for Pi](../../README.md#pi) to see suggestions above the editor
+based on your session and tool results. Checks are on by default.
 
 ## Controls
 
-- `/you-should-know on|off`: toggle checks.
-- `/you-should-know status`: show the model, effort, results, and token usage.
+| Command | Action |
+| --- | --- |
+| `/you-should-know on|off` | Toggle checks. |
+| `/you-should-know status` | Check the model, results, and token usage. |
+| `/you-should-know more` | Open the full note. |
+| `/you-should-know fill` | Quote the open note in an empty prompt and mark it useful. |
+| `/you-should-know dismiss` | Close the note and mark the topic as known. |
 
-| Button | Command | Action |
-| --- | --- | --- |
-| Open | `/you-should-know more` | Expand the note. |
-| Fill | `/you-should-know fill` | Quote an opened note into an empty prompt; mark it useful. |
-| Dismiss | `/you-should-know dismiss` | Close the note; mark the topic as known. |
-
-Nothing is sent automatically, and drafts are never overwritten. Mouse clicks
-require Pi's fullscreen mode; commands work without it.
+In fullscreen mode, you can also click **Open**, **Fill**, or **Dismiss**.
+Fill never overwrites a draft or sends the prompt.
 
 ## Configuration
 
@@ -26,20 +24,13 @@ require Pi's fullscreen mode; commands work without it.
 | `YSN_PI_INTERVAL_SECONDS` | Minimum seconds between checks | `60` |
 | `YSN_PI_MIN_TURNS` | Minimum new completed agent turns | `5` |
 
-Time and turn settings must be positive integers; both thresholds must be
-met. A turn is an assistant response and its tool results. Checks pause while
-a note is visible or another check is running.
+Use positive integers. Checks run only after both minimums are met.
 
-The same provider and model inherit the main model's effort and thinking
-budgets; a different model uses `low` effort and its default budgets.
+## Privacy and usage
 
-## Data and model usage
+Checks use model tokens. If you choose another provider, it receives session
+context, including project instructions and tool results.
 
 Sessions in the same working directory share up to 50 notes from the last
-30 days to reduce repetition. History lives under
-`~/.pi/agent/you-should-know/`, or the configured Pi agent directory, and
-stores notes and feedback, not conversations.
-
-Checks consume model usage; prompt-cache hits are not guaranteed. Choosing
-another provider sends the observed context, including project instructions
-and tool results, to that provider.
+30 days. Pi saves notes and feedback, not conversations, under
+`~/.pi/agent/you-should-know/` by default.

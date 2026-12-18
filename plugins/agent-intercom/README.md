@@ -1,43 +1,25 @@
 # agent-intercom
 
-Connects local agent sessions through
-[agent-intercom](https://github.com/ryul99/agent-intercom). Registers the MCP
-server and notifies agents of unread messages.
+Send messages between local agent sessions with
+[agent-intercom](https://github.com/ryul99/agent-intercom).
 
 ## Setup
 
-Follow the [installation guide](../../README.md#installation). Bundled MCP
-registrations use server `v0.3.0`.
+[Install the plugin](../../README.md#installation), then check your host:
 
-- **Pi:** registration is automatic; an existing `pi mcp add` entry takes
-  precedence.
+- **Pi:** no extra setup. An existing `pi mcp add` entry takes precedence.
+  Use `/intercom status` to check for unread messages or setup errors.
 - **Claude Code and Codex:** trust the plugin hook in `/hooks`. Remove any
   manual `agent-intercom` MCP registration to avoid duplicates.
 
-## Notifications
+## Messaging
 
-All hosts include unread message IDs, senders, and timestamps with the next
-prompt, never message bodies. The agent reads full messages with `inbox(ids)`
-and calls `mark_read` after handling them. The plugin never marks messages
-read.
+Ask your agent to list sessions, label its session, send a message, or check
+its inbox. Notifications show the sender and timestamp, not the message body.
 
-Pi appends a hidden message for unread IDs it hasn't announced yet. The
-watcher announces new arrivals by starting a turn in idle sessions or
-sending a steering message in busy sessions. Mail present at watcher
-startup waits for the next prompt. After a session starts, a branch switch,
-or compaction, Pi announces any remaining unread IDs again.
+Claude Code and Codex notify the agent on your next prompt. In Pi, new
+messages can reach the agent mid-turn or start a turn in an idle session.
 
-Use `/intercom` or `/intercom status` in Pi to check registration, the watcher,
-unread counts, and setup errors. If the watcher fails, prompt-time
-notifications remain available. Hook errors never block a prompt.
-
-## Tools and storage
-
-Use `send`, `inbox`, `history`, `wait`, and `mark_read` to communicate;
-`set_label` names a session and `who` lists sessions.
-
-On startup, the server deletes messages sent at least 7 days ago, even if unread.
-It keeps ended sessions for 7 days or longer if a message still references them.
-
-Messages are stored in `~/.local/share/agent-intercom`. To relocate them, set
-`INTERCOM_HOME` to the same path for both the plugin and MCP server.
+Messages older than 7 days may be deleted even if unread. The default storage
+location is `~/.local/share/agent-intercom`. To change it, set `INTERCOM_HOME`
+to the same path for the plugin and the MCP server.
