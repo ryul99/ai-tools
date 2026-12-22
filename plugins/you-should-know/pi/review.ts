@@ -76,7 +76,7 @@ export function reviewModel(ctx: ExtensionContext, previous?: AssistantMessage) 
   return {
     ...resolved,
     model,
-    effort: (sameModel ? mainEffort : 'low') as ModelThinkingLevel,
+    effort: (sameModel ? mainEffort : 'medium') as ModelThinkingLevel,
     inheritBudgets: sameModel,
   }
 }

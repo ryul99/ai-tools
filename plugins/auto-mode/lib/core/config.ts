@@ -9,12 +9,12 @@ import type { ToolRules } from './rules.ts'
 export type EffortLevel = 'off' | ThinkingLevel
 
 const EFFORT_LEVELS: readonly EffortLevel[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
-const DEFAULT_EFFORT: EffortLevel = 'low'
+const DEFAULT_EFFORT: EffortLevel = 'medium'
 
 export interface AutoModeConfig {
   /** `provider/model-id` of the reviewer; the session model when unset. */
   model?: string
-  /** Reasoning effort of the reviewer; defaults to `low`. */
+  /** Reasoning effort of the reviewer; defaults to `medium`. */
   effort: EffortLevel
   rules: ToolRules
   policy: PolicySlots

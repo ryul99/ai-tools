@@ -14,7 +14,7 @@ Optional: create `~/.pi/agent/auto-mode.json`. Changes apply automatically.
 
 - `model`: reviewer in `provider/model-id` format. Defaults to the session
   model. `AUTO_MODE_PI_MODEL` takes precedence.
-- `effort`: `off`, `minimal`, `low` (default), `medium`, `high`, `xhigh`, or `max`.
+- `effort`: `off`, `minimal`, `low`, `medium` (default), `high`, `xhigh`, or `max`.
 - `rules`: lists of `tool` or `tool(pattern)` entries. `*` matches any text.
   The first match wins: `deny`, then `ask`, then `allow`.
 - `environment`, `allow`, `soft_deny`, `hard_deny`: lists of plain-English

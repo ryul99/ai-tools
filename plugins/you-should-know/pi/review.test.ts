@@ -68,16 +68,16 @@ test('a routed model keeps the physical model and effort that produced the obser
   assert.equal(selection.inheritBudgets, true)
 })
 
-test('a different model or provider always uses low effort without inherited token budgets', t => {
+test('a different model or provider always uses medium effort without inherited token budgets', t => {
   overrideModel(t)
   for (const [provider, id] of [[model.provider, 'another-model'], ['other-provider', model.id], ['other-provider', 'side-model']]) {
     process.env.YSN_PI_MODEL = `${provider}/${id}`
     for (const effort of ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const) {
       const selection = reviewModel(context(effort), assistant({ thinkingLevel: effort }))
-      const options = reviewOptions(selection, { thinkingBudgets: { low: 3_000, high: 24_000 } }, 'session', new AbortController().signal)
+      const options = reviewOptions(selection, { thinkingBudgets: { medium: 3_000, high: 24_000 } }, 'session', new AbortController().signal)
       assert.equal(selection.model?.provider, provider)
       assert.equal(selection.model?.id, id)
-      assert.equal(options.reasoning, 'low')
+      assert.equal(options.reasoning, 'medium')
       assert.equal(options.thinkingBudgets, undefined)
     }
   }
