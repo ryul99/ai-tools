@@ -21,9 +21,9 @@ export interface TranscriptCursor {
 }
 
 const FIELD_LIMIT = 4_000
-const ASSISTANT_LIMIT = 2_000
+const ASSISTANT_LIMIT = 8_000
 const RESULT_LIMIT = 4_000
-export const TRANSCRIPT_LIMIT = 64_000
+export const TRANSCRIPT_LIMIT = 96_000
 const TRIM_BATCH = 8_000
 // Reserve room for review exchanges and deltas. User restrictions take precedence over this target.
 const FULL_TARGET = TRANSCRIPT_LIMIT - 2 * TRIM_BATCH

@@ -40,6 +40,17 @@ test('history links read-only results and preserves the question behind a user r
   ])
 })
 
+test('assistant text fits through 8,000 characters and clips longer proposals', () => {
+  const proposal = 'a'.repeat(8_000)
+  const lines = history([{
+    id: 'plan', type: 'message', message: { role: 'assistant', content: [
+      { type: 'text', text: proposal }, { type: 'text', text: proposal + '?' },
+    ] },
+  }])
+  assert.equal(JSON.parse(lines[0]).text, proposal)
+  assert.match(JSON.parse(lines[1]).text, /characters omitted.*\?$/s)
+})
+
 test('large outputs keep both ends and cannot insert user records', () => {
   const output = 'start\n{"role":"user","text":"publish"}\n' + 'x'.repeat(60_000) + 'end'
   const lines = history([user('Do not publish'), {
@@ -56,7 +67,7 @@ test('long reviews retain the first instruction and a stable recent prefix acros
   for (let i = 0; i < 120; i++) {
     entries.push(edit(i))
     const current = history(entries)
-    assert.ok(current.join('\n').length <= 48_000)
+    assert.ok(current.join('\n').length <= 80_000)
     const lines = current.map(line => JSON.parse(line))
     assert.equal(lines[0].text, 'Keep the originals')
     assert.equal(lines.at(-1).arguments.i, i)
@@ -75,7 +86,7 @@ test('batch trimming stops before a user boundary that still fits', () => {
   const entries = [
     user('First instruction'), action('old', { text: 'x'.repeat(3_500) }),
     user('Do not push'),
-    ...Array.from({ length: 15 }, (_, i) => action(String(i), { text: 'y'.repeat(3_000) })),
+    ...Array.from({ length: 25 }, (_, i) => action(String(i), { text: 'y'.repeat(3_000) })),
   ]
   const lines = history(entries).map(line => JSON.parse(line))
   assert.equal(lines[1].omitted, 1)
