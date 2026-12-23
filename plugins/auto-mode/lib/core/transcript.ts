@@ -1,15 +1,17 @@
 import { messageText } from '../../shared/core/common.ts'
 
+interface ToolResult {
+  toolCallId: string
+  toolName: string
+  content: unknown
+  isError: boolean
+}
+
 export interface EntryLike {
   id: string
   type: string
-  message?: {
-    role: string
-    content?: unknown
-    toolCallId?: string
-    toolName?: string
-    isError?: boolean
-  }
+  nested?: { callId: string, call: string, result: string }
+  message?: Partial<ToolResult> & { role: string }
 }
 
 export interface TranscriptCursor {
@@ -56,11 +58,52 @@ export function actionRecord(callId: string, tool: string, input: unknown, descr
   return JSON.stringify({ role: 'agent', callId, tool, arguments: input, description })
 }
 
-function resultRecord(result: NonNullable<EntryLike['message']>): string {
+function resultRecord(result: Partial<ToolResult>): string {
   return JSON.stringify({
     role: 'tool_result', callId: result.toolCallId, tool: result.toolName,
     isError: result.isError, content: clip(messageText(result.content), RESULT_LIMIT),
   })
+}
+
+// Pi emits nested results but never writes them to the branch. Anchor them to
+// the current leaf so a rebuild can replay them in order without crossing forks.
+export class NestedEvidence {
+  private readonly entries = new Map<string, { leaf: string, entry: EntryLike, size: number }>()
+  private size = 0
+
+  add(leaf: string, event: ToolResult & { input: unknown }) {
+    const { toolCallId: callId, toolName, input } = event
+    if (this.entries.has(callId)) return
+    const call = actionRecord(callId, toolName, clipValues(input))
+    const result = resultRecord(event)
+    const size = call.length + result.length
+    if (size > TRANSCRIPT_LIMIT) return
+    const entry = { id: `nested:${callId}`, type: 'nested', nested: { callId, call, result } }
+    this.entries.set(callId, { leaf, entry, size })
+    this.size += size
+    for (const [id, oldest] of this.entries) {
+      if (this.size <= TRANSCRIPT_LIMIT) break
+      this.entries.delete(id)
+      this.size -= oldest.size
+    }
+  }
+
+  merge(branch: EntryLike[]): EntryLike[] {
+    if (!this.entries.size) return branch
+    const byLeaf = new Map<string, EntryLike[]>()
+    for (const { leaf, entry } of this.entries.values()) {
+      const group = byLeaf.get(leaf) ?? []
+      group.push(entry)
+      byLeaf.set(leaf, group)
+    }
+    const merged: EntryLike[] = []
+    for (const entry of branch) {
+      merged.push(entry)
+      const group = byLeaf.get(entry.id)
+      if (group) merged.push(...group)
+    }
+    return merged
+  }
 }
 
 export function projectTranscript(
@@ -77,6 +120,12 @@ export function projectTranscript(
   for (let i = batch?.index ?? start; i < entries.length; i++) {
     if (i < start && i !== batch?.index) continue
     const entry = entries[i]
+    if (entry.nested) {
+      const { callId, call, result } = entry.nested
+      if (!previous?.reviewed.has(callId)) items.push(call)
+      items.push(result)
+      continue
+    }
     const message = entry.type === 'message' ? entry.message : undefined
     if (message?.role === 'user') {
       const text = messageText(message.content).trim()

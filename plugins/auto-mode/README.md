@@ -23,7 +23,8 @@ Optional: create `~/.pi/agent/auto-mode.json`. Changes apply automatically.
 
 The reviewer sees the working directory, platform, project instructions,
 conversation text, tool calls, and text results, including read-only lookups.
-Long entries may be shortened. Tool output can help verify facts, but it
-cannot grant permission.
+During a session, the reviewer can also see results from calls inside
+codemode scripts. Long entries may be shortened. Tool output can help
+verify facts, but it cannot grant permission.
 
 [Guardian source and license](prompts/guardian/NOTICE)

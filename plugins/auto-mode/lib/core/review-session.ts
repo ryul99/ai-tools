@@ -4,7 +4,7 @@ import { messageText } from '../../shared/core/common.ts'
 
 import type { ReviewExchange } from './classifier.ts'
 import { FOLLOWUP_REMINDER } from './policy.ts'
-import { actionRecord, describeTool, projectTranscript, TRANSCRIPT_LIMIT } from './transcript.ts'
+import { actionRecord, describeTool, NestedEvidence, projectTranscript, TRANSCRIPT_LIMIT } from './transcript.ts'
 import type { EntryLike, ToolDescription, TranscriptCursor } from './transcript.ts'
 
 interface ReviewContext {
@@ -61,11 +61,13 @@ function request(records: string[], action: string, delta: boolean, inlineRemind
 }
 
 export class ReviewSession {
+  readonly nested = new NestedEvidence()
   private history?: History
   // Pi does not persist the description that was shown at review time.
   private readonly descriptions = new Map<string, ReturnType<typeof describeTool>>()
 
-  prepare(context: ReviewContext, entries: EntryLike[], action: Action) {
+  prepare(context: ReviewContext, branch: EntryLike[], action: Action) {
+    const entries = this.nested.merge(branch)
     let previous = this.history
     if (previous && !continues(previous, context, entries)) previous = undefined
     const description = describeTool(action.tool)

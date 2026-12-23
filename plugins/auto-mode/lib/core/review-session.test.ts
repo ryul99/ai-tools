@@ -142,6 +142,46 @@ test('sibling and nested calls sharing the same branch each have their own appro
   assert.deepEqual(records(messages.at(-1)!), [{ role: 'agent', callId: nested.id, tool: nested.name, arguments: nested.input }])
 })
 
+test('nested reviews see completed lookups once, even when the branch has not advanced', () => {
+  const session = new ReviewSession()
+  const branch = [entry(first)]
+  session.prepare(context, branch, first).commit(assessment())
+  const lookup = {
+    toolCallId: 'a/1', toolName: 'read', input: { path: 'notes.md' }, content: 'Draft', isError: false,
+  }
+  session.nested.add(first.id, lookup)
+  const child = { ...second, id: 'a/2', parentId: first.id }
+  const pending = session.prepare(context, branch, child)
+  assert.deepEqual(records(pending.messages.at(-1)!), [
+    { role: 'agent', callId: 'a/1', tool: 'read', arguments: lookup.input },
+    { role: 'tool_result', callId: 'a/1', tool: 'read', isError: false, content: 'Draft' },
+    { role: 'agent', callId: 'a/2', tool: child.name, arguments: child.input },
+  ])
+  // Another lookup finishes while the reviewer is still deciding.
+  session.nested.add(first.id, { ...lookup, toolCallId: 'a/3', content: 'Updated' })
+  pending.commit(assessment())
+  session.nested.add(first.id, {
+    toolCallId: child.id, toolName: child.name, input: child.input, content: 'Failed', isError: true,
+  })
+  const followup = session.prepare(context, [...branch, entry(second)], second)
+  assert.deepEqual(records(followup.messages.at(-1)!).map(r => [r.callId, r.role]), [
+    ['a/3', 'agent'], ['a/3', 'tool_result'], ['a/2', 'tool_result'], ['b', 'agent'],
+  ])
+})
+
+test('a rebuild keeps nested evidence only on the branch where it was collected', () => {
+  const session = new ReviewSession()
+  const branch = [entry(first)]
+  session.nested.add(first.id, {
+    toolCallId: 'a/1', toolName: 'read', input: {}, content: 'Branch-specific result', isError: false,
+  })
+  session.prepare(context, branch, second).commit(assessment())
+  const rebuilt = session.prepare({ ...context, reviewer: 'other' }, branch, second)
+  assert.match(JSON.stringify(rebuilt.messages), /Branch-specific result/)
+  const fork = session.prepare(context, [entry(second)], second)
+  assert.doesNotMatch(JSON.stringify(fork.messages), /Branch-specific result/)
+})
+
 test('a pending call cuts off later siblings even during nested reviews and after a full rebuild', () => {
   const session = new ReviewSession()
   const skipped = { ...first, id: 'local', input: { path: 'local.md' } }

@@ -189,6 +189,12 @@ export default function (pi: ExtensionAPI) {
     contextFiles = event.systemPromptOptions.contextFiles ?? []
   })
 
+  pi.on('tool_result', (event, ctx) => {
+    if (!enabled || !event.parentToolCallId) return
+    const leaf = ctx.sessionManager.getLeafId()
+    if (leaf) session.nested.add(leaf, event)
+  })
+
   pi.on('tool_call', async (event, ctx) => {
     if (!enabled) {
       return undefined
