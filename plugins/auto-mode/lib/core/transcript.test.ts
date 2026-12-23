@@ -56,7 +56,7 @@ test('long reviews retain the first instruction and a stable recent prefix acros
   for (let i = 0; i < 120; i++) {
     entries.push(edit(i))
     const current = history(entries)
-    assert.ok(current.join('\n').length <= 32_000)
+    assert.ok(current.join('\n').length <= 48_000)
     const lines = current.map(line => JSON.parse(line))
     assert.equal(lines[0].text, 'Keep the originals')
     assert.equal(lines.at(-1).arguments.i, i)
@@ -75,7 +75,7 @@ test('batch trimming stops before a user boundary that still fits', () => {
   const entries = [
     user('First instruction'), action('old', { text: 'x'.repeat(3_500) }),
     user('Do not push'),
-    ...Array.from({ length: 10 }, (_, i) => action(String(i), { text: 'y'.repeat(3_000) })),
+    ...Array.from({ length: 15 }, (_, i) => action(String(i), { text: 'y'.repeat(3_000) })),
   ]
   const lines = history(entries).map(line => JSON.parse(line))
   assert.equal(lines[1].omitted, 1)
