@@ -1,13 +1,14 @@
 import { messageText } from '../../shared/core/common.ts'
 
-import { READ_ONLY_TOOLS } from './fast-path.ts'
-
 export interface EntryLike {
   id: string
   type: string
   message?: {
     role: string
     content?: unknown
+    toolCallId?: string
+    toolName?: string
+    isError?: boolean
   }
 }
 
@@ -18,6 +19,8 @@ export interface TranscriptCursor {
 }
 
 const FIELD_LIMIT = 4_000
+const ASSISTANT_LIMIT = 2_000
+const RESULT_LIMIT = 4_000
 export const TRANSCRIPT_LIMIT = 48_000
 const TRIM_BATCH = 8_000
 // Reserve room for review exchanges and deltas. User restrictions take precedence over this target.
@@ -49,15 +52,17 @@ export function renderAction(toolName: string, input: unknown): string {
   return `${toolName} ${JSON.stringify(clipValues(input), null, 1)}`
 }
 
-export function actionRecord(tool: string, input: unknown, description?: ReturnType<typeof describeTool>): string {
-  return JSON.stringify({ role: 'agent', tool, arguments: input, description })
+export function actionRecord(callId: string, tool: string, input: unknown, description?: ReturnType<typeof describeTool>): string {
+  return JSON.stringify({ role: 'agent', callId, tool, arguments: input, description })
 }
 
-/**
- * The classifier's view of the session: the user's messages and the agent's actions, without the
- * agent's prose, its reasoning, or any tool output, so that neither the agent nor content it read
- * can argue with the reviewer. Read-only lookups are left out as noise.
- */
+function resultRecord(result: NonNullable<EntryLike['message']>): string {
+  return JSON.stringify({
+    role: 'tool_result', callId: result.toolCallId, tool: result.toolName,
+    isError: result.isError, content: clip(messageText(result.content), RESULT_LIMIT),
+  })
+}
+
 export function projectTranscript(
   entries: EntryLike[],
   currentCallId: string,
@@ -79,6 +84,8 @@ export function projectTranscript(
         users.add(items.length)
         items.push(JSON.stringify({ role: 'user', text }))
       }
+    } else if (message?.role === 'toolResult') {
+      items.push(resultRecord(message))
     } else if (message?.role === 'assistant' && Array.isArray(message.content)) {
       // Pi records the entire batch before reviewing its first call. Nested reviews
       // must stop at the same parent, even when its own review already committed.
@@ -89,8 +96,11 @@ export function projectTranscript(
         cursor.batch = { index: i, offset: Math.max(offset, stop + 1) }
       }
       for (const block of blocks.slice(offset, stop < 0 ? blocks.length : stop)) {
-        if (block?.type !== 'toolCall' || previous?.reviewed.has(block.id) || READ_ONLY_TOOLS.has(block.name)) continue
-        items.push(actionRecord(block.name, clipValues(block.arguments), descriptions.get(block.id)))
+        if (block?.type === 'text' && block.text?.trim()) {
+          items.push(JSON.stringify({ role: 'assistant', text: clip(block.text, ASSISTANT_LIMIT) }))
+        } else if (block?.type === 'toolCall' && !previous?.reviewed.has(block.id)) {
+          items.push(actionRecord(block.id, block.name, clipValues(block.arguments), descriptions.get(block.id)))
+        }
       }
     }
   }

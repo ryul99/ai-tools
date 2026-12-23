@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path
 
 import { parseCommand } from './shell.ts'
 
-export const READ_ONLY_TOOLS = new Set(['read', 'grep', 'find', 'ls'])
+const READ_ONLY_TOOLS = new Set(['read', 'grep', 'find', 'ls'])
 const FILE_WRITE_TOOLS = new Set(['write', 'edit'])
 
 const PROTECTED_DIRS = new Set(['.git', '.pi', '.claude', '.codex', '.agents', '.vscode', '.idea', '.husky', '.devcontainer', '.github'])

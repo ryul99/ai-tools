@@ -60,7 +60,7 @@ test('only the assessment and its signed context survive into the next review, n
   assert.deepEqual(initial.messages.map(m => m.role), ['user', 'user'])
   assert.equal(initial.messages[0].content, context.environment)
   assert.deepEqual(records(initial.messages[1]), [
-    { role: 'user', text: 'Edit the notes' }, { role: 'agent', tool: first.name, arguments: first.input },
+    { role: 'user', text: 'Edit the notes' }, { role: 'agent', callId: first.id, tool: first.name, arguments: first.input },
   ])
   initial.commit(assessment())
   entries.push(user('Do not publish'), entry(second))
@@ -80,8 +80,24 @@ test('only the assessment and its signed context survive into the next review, n
   assert.equal(reminder.content, FOLLOWUP_REMINDER)
   assert.match(messageText(request.content), /TRANSCRIPT DELTA START[\s\S]*APPROVAL REQUEST START/)
   assert.deepEqual(records(request), [
-    { role: 'user', text: 'Do not publish' }, { role: 'agent', tool: second.name, arguments: second.input },
+    { role: 'user', text: 'Do not publish' }, { role: 'agent', callId: second.id, tool: second.name, arguments: second.input },
   ])
+})
+
+test('the next review sees a failed call once, without repeating the request', () => {
+  const session = new ReviewSession()
+  const entries: EntryLike[] = [entry(first)]
+  session.prepare(context, entries, first).commit(assessment())
+  entries.push({ type: 'message', id: 'result', message: {
+    role: 'toolResult', toolCallId: first.id, toolName: first.name, isError: true, content: 'File not found',
+  } }, entry(second))
+  const next = session.prepare(context, entries, second)
+  assert.deepEqual(records(next.messages.at(-1)!).slice(0, -1), [
+    { role: 'tool_result', callId: first.id, tool: first.name, isError: true, content: 'File not found' },
+  ])
+  next.commit(assessment())
+  const last = session.prepare(context, entries, { ...second, id: 'c' })
+  assert.deepEqual(records(last.messages.at(-1)!).map(record => record.callId), ['c'])
 })
 
 test('denials are successful submissions; providers without mid-conversation system messages keep the same prefix', () => {
@@ -106,7 +122,7 @@ test('uncommitted requests do not consume new restrictions or add a phantom asse
   session.prepare(context, entries, { ...second, id: 'cancelled', input: { path: 'discarded.md' } })
   const { messages } = session.prepare(context, entries, second)
   assert.deepEqual(records(messages.at(-1)!), [
-    { role: 'user', text: 'Only edit notes.md' }, { role: 'agent', tool: second.name, arguments: second.input },
+    { role: 'user', text: 'Only edit notes.md' }, { role: 'agent', callId: second.id, tool: second.name, arguments: second.input },
   ])
   assert.doesNotMatch(JSON.stringify(messages), /discarded.md/)
 })
@@ -118,12 +134,12 @@ test('sibling and nested calls sharing the same branch each have their own appro
   assert.doesNotMatch(JSON.stringify(initial.messages), /second\.md/)
   initial.commit(assessment())
   const sibling = session.prepare(context, entries, second)
-  assert.deepEqual(records(sibling.messages.at(-1)!), [{ role: 'agent', tool: second.name, arguments: second.input }])
+  assert.deepEqual(records(sibling.messages.at(-1)!), [{ role: 'agent', callId: second.id, tool: second.name, arguments: second.input }])
   sibling.commit(assessment('high'))
   const nested = { id: 'b/child', name: 'bash', input: { command: 'npm test' } }
   const { messages } = session.prepare(context, entries, nested)
   assert.deepEqual(messages.slice(0, sibling.messages.length), sibling.messages)
-  assert.deepEqual(records(messages.at(-1)!), [{ role: 'agent', tool: nested.name, arguments: nested.input }])
+  assert.deepEqual(records(messages.at(-1)!), [{ role: 'agent', callId: nested.id, tool: nested.name, arguments: nested.input }])
 })
 
 test('a pending call cuts off later siblings even during nested reviews and after a full rebuild', () => {

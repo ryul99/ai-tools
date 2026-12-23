@@ -36,7 +36,10 @@ export function environmentContext(cwd: string, contextFiles: ContextFile[]): st
     path,
     content: content.length > CONTEXT_FILE_LIMIT ? `${content.slice(0, CONTEXT_FILE_LIMIT)}\n[truncated]` : content,
   }))
-  return JSON.stringify({ role: 'environment', cwd, projectInstructions })
+  return JSON.stringify({
+    role: 'environment', cwd, platform: process.platform, projectInstructions,
+    execution: "Pi uses the user's credentials. Auto Mode does not sandbox tools or restrict network access.",
+  })
 }
 
 export function systemPrompt(policy: PolicySlots): string {

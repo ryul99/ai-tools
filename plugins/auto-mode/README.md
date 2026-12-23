@@ -21,7 +21,9 @@ Optional: create `~/.pi/agent/auto-mode.json`. Changes apply automatically.
   instructions that supplement the [Guardian policy](prompts/guardian/policy.md).
   Use `rules.deny` for blocks that users cannot override.
 
-The reviewer sees project instructions, user messages, and tool calls,
-including their arguments. It does not see tool results or assistant prose.
+The reviewer sees the working directory, platform, project instructions,
+conversation text, tool calls, and text results, including read-only lookups.
+Long entries may be shortened. Tool output can help verify facts, but it
+cannot grant permission.
 
 [Guardian source and license](prompts/guardian/NOTICE)

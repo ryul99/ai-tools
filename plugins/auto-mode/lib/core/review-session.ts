@@ -69,7 +69,7 @@ export class ReviewSession {
     let previous = this.history
     if (previous && !continues(previous, context, entries)) previous = undefined
     const description = describeTool(action.tool)
-    const planned = actionRecord(action.name, action.input, description)
+    const planned = actionRecord(action.id, action.name, action.input, description)
     const boundary = action.parentId ?? action.id
     let transcript = projectTranscript(entries, boundary, this.descriptions, previous)
     if (previous && previous.size + transcript.records.reduce((sum, line) => sum + line.length + 1, 0) > TRANSCRIPT_LIMIT) {
